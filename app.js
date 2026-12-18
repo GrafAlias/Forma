@@ -110,7 +110,7 @@ function report(w){const min=Math.max(1,Math.round(((w.end||w.start)-w.start)/60
  const L=[`Тренування ${fdate(d)} (${WD[wdOf(d)-1]}), ${ftime(w.start)}–${ftime(w.end||w.start)} · ${min} хв`,'План: '+(w.name||'без плану'),''];
  (w.ex||[]).forEach((e,i)=>{const s=e.sets||[];L.push(`${i+1}. ${e.name}: `+(s.length?s.map(fmtSet).join(', ')+` (${s.length} підх.)`:'не робив'))});
  L.push('','Тоннаж: '+Math.round(vol(w)).toLocaleString('uk-UA')+' кг');
- if(w.mood)L.push('Самопочуття: '+MOOD[w.mood]+' ('+w.mood+'/5)');
+ if(w.cardio)L.push('Кардіо: '+w.cardio);if(w.mood)L.push('Самопочуття: '+MOOD[w.mood]+' ('+w.mood+'/5)');
  const pn=(w.pains||[]).map(p=>p.part+(p.side?' ('+p.side.toLowerCase()+')':'')+(p.note?': '+p.note:'')+(p.ex?' — на «'+p.ex+'»':''));
  const extra=(w.hurt||[]).filter(h=>!(w.pains||[]).some(p=>p.part===h));
  if(pn.length||extra.length)L.push('Боліло: '+[...pn,...extra].join('; '));
@@ -122,6 +122,8 @@ function shareReport(id){const w=S.workouts.find(x=>x.id===id);if(!w)return;cons
  if(navigator.share){navigator.share({text}).catch(e=>{if(!e||e.name!=='AbortError')copy()});return}
  copy()}
 /* ---------- report as a picture of the card ---------- */
+function perHand(n){n=String(n||'');return !/одній руці/i.test(n)&&/гантел|кросовер|на кожну руку|на руку/i.test(n)}
+function planReps(e){const src=e.plan||((String(e.name||'').match(/(\d+(?:\s*\/\s*\d+)+)\s*$/)||[])[1])||'';return /макс/i.test(src)?[]:repList(src)}
 function cardPNG(w){const c=document.createElement('canvas'),x=c.getContext&&c.getContext('2d');if(!x)return null;
  const SC=3,W=380,P=20,IW=W-2*P,FF='Manrope, system-ui, -apple-system, sans-serif',F=(wt,sz)=>`${wt} ${sz}px ${FF}`;
  const INK='#f5f2ed',MU='#a39d95',BAD='#ff6b5b',AC='#F39200';
@@ -129,18 +131,30 @@ function cardPNG(w){const c=document.createElement('canvas'),x=c.getContext&&c.g
  const words=(s,font)=>wrapTok(String(s).split(/\s+/).filter(Boolean),' ',font);
  const min=Math.max(1,Math.round(((w.end||w.start)-w.start)/60000)),B=[];
  const add=(lines,font,color,lh,gap)=>B.push({lines,font,color,lh,gap});
- add(words(fdt(w.start)+' · '+(w.name||'Без плану'),F(800,19)),F(800,19),INK,25,0);
- add(words(min+' хв · '+Math.round(vol(w)).toLocaleString('uk-UA')+' кг загалом'+(w.mood?' · настрій: '+MOOD[w.mood]:''),F(400,14)),F(400,14),MU,20,2);
- let first=true;for(const e of (w.ex||[]).filter(e=>e.sets&&e.sets.length)){add(words(e.name,F(800,16.5)),F(800,16.5),INK,22,first?16:10);first=false;add(wrapTok(e.sets.map(fmtSet),' · ',F(400,14.5)),F(400,14.5),MU,19,1)}
+ add(words(fdt(w.start)+' · '+(w.name||'Без плану'),F(800,17)),F(800,17),INK,22,0);
+ add(words(min+' хв · '+Math.round(vol(w)).toLocaleString('uk-UA')+' кг загалом'+(w.mood?' · настрій: '+MOOD[w.mood]:''),F(400,12.5)),F(400,12.5),MU,17,1);
+ const wrapW=(s,font,lim)=>{x.font=font;const L=[];let cur='';for(const t of String(s).split(/\s+/).filter(Boolean)){const n=cur?cur+' '+t:t;if(cur&&x.measureText(n).width>(L.length?IW:lim)){L.push(cur);cur=t}else cur=n}if(cur)L.push(cur);return L};
+ const kgS=v=>String(r1(v)).replace('.',',')+' кг';
+ let first=true;for(const e of (w.ex||[]).filter(e=>e.sets&&e.sets.length)){const mx=Math.max(0,...e.sets.map(z=>+z.w||0)),ph_=perHand(e.name),pill=mx>0?'рекорд '+kgS(mx)+(ph_?' · на руку':''):'';x.font=F(600,11.5);const pw=pill?x.measureText(pill).width+16:0;
+  B.push({lines:wrapW(e.name,F(800,15.5),IW-(pill?pw+10:0)),font:F(800,15.5),color:INK,lh:20,gap:first?12:10,pill,pw});first=false;
+  const nt=String(e.note||'').trim();if(nt)add(words(nt,F(400,12.5)),F(400,12.5),MU,16,0);
+  const pl=planReps(e);B.push({set:e.sets.map((z,i)=>{const r=+z.r||0,want=pl.length?pl[Math.min(i,pl.length-1)]:0;return{w:+z.w>0?kgS(+z.w):'',r:String(r),short:want>0&&r<want?want:0}}),lh:19,gap:3,row:!(mx>0)})}
  const hurt=[...new Set([...(w.hurt||[]),...(w.pains||[]).map(p=>p.part)])];
  if(hurt.length)add(words('Боліло: '+hurt.join(', '),F(600,14)),F(600,14),BAD,20,14);
+ if(w.cardio)B.push({lines:words('Кардіо: '+w.cardio,F(600,15)),font:F(600,15),color:INK,lh:21,gap:16,card:1});
  if(w.note)add(words(w.note,F(400,14)),F(400,14),MU,20,10);
- let H=P;for(const b of B)H+=b.gap+b.lines.length*b.lh;H+=16+16+P;
+ const P2=P;let H=P-4;for(const b of B)H+=b.gap+(b.set?(b.row?1:Math.ceil(b.set.length/2)):b.lines.length)*b.lh+(b.card?10:0);H+=10+14+P-4;
  c.width=W*SC;c.height=Math.ceil(H*SC);x.scale(SC,SC);
  const r=18;x.beginPath();x.moveTo(r,0);x.lineTo(W-r,0);x.quadraticCurveTo(W,0,W,r);x.lineTo(W,H-r);x.quadraticCurveTo(W,H,W-r,H);x.lineTo(r,H);x.quadraticCurveTo(0,H,0,H-r);x.lineTo(0,r);x.quadraticCurveTo(0,0,r,0);x.closePath();
  x.fillStyle='#1a1a1a';x.fill();x.strokeStyle='#2e2e2e';x.lineWidth=1;x.stroke();
- x.textBaseline='alphabetic';let y=P;for(const b of B){y+=b.gap;x.font=b.font;x.fillStyle=b.color;for(const l of b.lines){y+=b.lh;x.fillText(l,P,y-5)}}
- y+=16;x.font=F(400,12);x.fillStyle=MU;x.fillText(ftime(w.start)+'–'+ftime(w.end||w.start),P,y+12);
+ x.textBaseline='alphabetic';let y=P-4;const wf=F(600,13.5),df=F(400,13.5),nf=F(600,10.5),colW=(IW-12)/2,wcol=(()=>{x.font=wf;let m=0;for(const b of B)if(b.set)for(const z of b.set)m=Math.max(m,x.measureText(z.w).width);return m})();
+ const pillAt=(txt,pw,px,py,bg,fg)=>{const ph=19,rr=ph/2;x.fillStyle=bg;x.beginPath();x.moveTo(px+rr,py);x.lineTo(px+pw-rr,py);x.arc(px+pw-rr,py+rr,rr,-Math.PI/2,Math.PI/2);x.lineTo(px+rr,py+ph);x.arc(px+rr,py+rr,rr,Math.PI/2,Math.PI*1.5);x.closePath();x.fill();x.font=F(600,11.5);x.fillStyle=fg;x.textAlign='center';x.fillText(txt,px+pw/2,py+13.5);x.textAlign='left'};
+ for(const b of B){y+=b.gap;if(b.set&&b.row){const y0=y;y+=b.lh;let X=P+12;b.set.forEach((z,i)=>{x.font=wf;x.fillStyle=z.short?AC:INK;const t=z.r;x.fillText(t,X,y-6);X+=x.measureText(t).width;if(i<b.set.length-1){x.fillStyle=MU;x.font=df;x.fillText(',',X,y-6);X+=x.measureText(', ').width}});x.fillStyle=AC;x.globalAlpha=.85;x.fillRect(P,y0+4,2,y-y0-6);x.globalAlpha=1;continue}
+  if(b.set){const y0=y;b.set.forEach((z,i)=>{if(i%2===0)y+=b.lh;let X=P+12+(i%2)*colW;x.font=nf;x.fillStyle='#6f6a63';x.fillText(String(i+1),X,y-6);X+=12;x.font=wf;x.fillStyle=INK;if(z.w)x.fillText(z.w,X,y-6);X+=z.w?wcol+8:0;x.font=df;x.fillStyle=MU;x.fillText('—',X,y-6);X+=x.measureText('— ').width+2;x.font=wf;x.fillStyle=z.short?AC:INK;x.fillText(z.r,X,y-6);if(z.short){X+=x.measureText(z.r).width+6;x.font=F(400,11.5);x.fillStyle=MU;x.fillText('з '+z.short,X,y-6)}});x.fillStyle=AC;x.globalAlpha=.85;x.fillRect(P,y0+4,2,y-y0-6);x.globalAlpha=1;continue}
+  if(b.card){x.fillStyle='#232323';const hh=b.lines.length*b.lh+10;x.beginPath();x.roundRect?x.roundRect(P-2,y+1,IW+4,hh,10):x.rect(P-2,y+1,IW+4,hh);x.fill();y+=5;x.font=b.font;for(const l of b.lines){y+=b.lh;x.fillStyle=INK;x.fillText(l,P+10,y-5)}y+=5;continue}
+  if(b.pill)pillAt(b.pill,b.pw,W-P-b.pw,y+b.lh-5-14,'#262626',MU);
+  x.font=b.font;x.fillStyle=b.color;for(const l of b.lines){y+=b.lh;x.fillText(l,P,y-5)}}
+ y+=8;x.font=F(400,12);x.fillStyle=MU;x.fillText(ftime(w.start)+'–'+ftime(w.end||w.start),P,y+12);
  x.font=F(800,12);x.fillStyle=AC;x.textAlign='right';x.fillText('Форма',W-P,y+12);x.textAlign='left';
  try{return c.toDataURL('image/png')}catch(e){return null}}
 function dataBlob(u){const s=atob(u.split(',')[1]),a=new Uint8Array(s.length);for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i);return new Blob([a],{type:'image/png'})}
@@ -167,7 +181,7 @@ document.addEventListener('click',e=>{if(lp&&lp.fired){lp=null;e.preventDefault(
 function wCard(w){const open=S.open[w.id];const min=Math.max(1,Math.round(((w.end||w.start)-w.start)/60000));
  const hurt=[...new Set([...(w.hurt||[]),...(w.pains||[]).map(p=>p.part)])];
  return `<article class=wc data-w="${esc(w.id)}"><button class=wh data-a=toggle data-i="${esc(w.id)}" aria-expanded="${open?'true':'false'}"><b>${esc(fdt(w.start))} · ${esc(w.name||'Без плану')}</b><span class=muted>${min} хв · ${Math.round(vol(w))} кг загалом${w.mood?' · настрій: '+MOOD[w.mood]:''}</span>${hurt.length?`<span class=warn>Боліло: ${esc(hurt.join(', '))}</span>`:''}</button>
- ${open?`<div class=wd>${(w.ex||[]).filter(e=>e.sets&&e.sets.length).map(e=>`<p><b>${esc(e.name)}</b><br><span class=muted>${e.sets.map(s=>esc(fmtSet(s))).join(' · ')}</span></p>`).join('')}${(w.pains||[]).length?`<p class=warn>${w.pains.map(p=>esc(p.part+(p.side?' ('+p.side.toLowerCase()+')':'')+(p.note?': '+p.note:'')+(p.ex?' — на «'+p.ex+'»':''))).join('<br>')}</p>`:''}${w.note?`<p class=muted>${esc(w.note)}</p>`:''}<div class=row><button class=btn data-a=repImg data-i="${esc(w.id)}">Звіт тренеру</button><button class=ghost data-a=look data-i="${esc(w.id)}">Переглянути</button></div><div class=row><button class=link data-a=rep data-i="${esc(w.id)}">Надіслати текстом</button>${confirmBtn('delW',w.id,'Видалити')}</div></div>`:''}</article>`}
+ ${open?`<div class=wd>${(w.ex||[]).filter(e=>e.sets&&e.sets.length).map(e=>`<p><b>${esc(e.name)}</b><br><span class=muted>${e.sets.map(s=>esc(fmtSet(s))).join(' · ')}</span></p>`).join('')}${(w.pains||[]).length?`<p class=warn>${w.pains.map(p=>esc(p.part+(p.side?' ('+p.side.toLowerCase()+')':'')+(p.note?': '+p.note:'')+(p.ex?' — на «'+p.ex+'»':''))).join('<br>')}</p>`:''}${w.note?`<p class=muted>${esc(w.note)}</p>`:''}${w.cardio?`<p><b>Кардіо:</b> ${esc(w.cardio)} <button class=link data-a=cardio data-i="${esc(w.id)}">Змінити</button></p>`:`<div class=row><button class=ghost data-a=cardio data-i="${esc(w.id)}">+ Кардіо</button></div>`}<div class=row><button class=btn data-a=repImg data-i="${esc(w.id)}">Звіт тренеру</button><button class=ghost data-a=look data-i="${esc(w.id)}">Переглянути</button></div><div class=row><button class=link data-a=rep data-i="${esc(w.id)}">Надіслати текстом</button>${confirmBtn('delW',w.id,'Видалити')}</div></div>`:''}</article>`}
 
 /* ---------- exercise links and videos ---------- */
 function normUrl(u){u=String(u||'').trim();if(!u)return '';if(!/^https?:\/\//i.test(u)){if(/^[\w-]+(\.[\w-]+)+(\/|$)/.test(u))u='https://'+u;else return ''}try{const x=new URL(u);return /^https?:$/.test(x.protocol)?x.href:''}catch(e){return ''}}
@@ -439,6 +453,7 @@ function vSheet(){const sh=S.sheet,A=S.active;
  <div class=row><button class="btn big" data-a=finSave>Зберегти тренування</button></div>
  <div class=row><button class=ghost data-a=close>Продовжити</button>${S.confirm==='discard'?'<button class=danger data-a=discard>Точно скасувати?</button>':'<button class=ghost data-a=ask data-i=discard>Скасувати без збереження</button>'}</div>`;
  if(sh.k==='anim')return `<h2>${esc(FormaAnim.title(sh.id))}</h2><p class=muted>${esc(FormaAnim.view(sh.id))} · схема крутиться по колу, підказки міняються</p><div class=anim data-anim="${esc(sh.id)}"></div><div class=row><button class=ghost data-a=close>Закрити</button></div>`;
+ if(sh.k==='cardio')return `<h2>Кардіо</h2><p class=muted>Буде в звіті тренеру під вправами.</p><label>Що і скільки<input data-b=sheet.v value="${esc(sh.v)}" placeholder="Напр. доріжка 15 хв"></label><div class=row><button class="btn big" data-a=cardioSave>Зберегти</button></div><div class=row><button class=ghost data-a=close>Скасувати</button>${sh.had?'<button class=link data-a=cardioDel>Прибрати кардіо</button>':''}</div>`;
  if(sh.k==='vid')return `<h2>${esc(sh.name||'Відео')}</h2><video class=vplay src="${esc(sh.src)}" controls playsinline autoplay loop></video><div class=row><button class=ghost data-a=close>Закрити</button></div>`;
  if(sh.k==='done'){const w=S.workouts.find(x=>x.id===sh.id);return `<h2>Тренування збережено</h2>${w?`<p class=muted>${esc(w.name||'Без плану')} · ${Math.round(vol(w))} кг загалом</p>`:''}
  <div class=row><button class="btn big" data-a=repImg data-i="${esc(sh.id)}">Надіслати звіт тренеру</button></div>
@@ -581,11 +596,14 @@ const ACT={
  mood:i=>{S.sheet.mood=+i;render(true)},
  hurt:i=>{const h=S.sheet.hurt;const k=h.indexOf(i);k<0?h.push(i):h.splice(k,1);S.sheet.none=false;render(true)},
  noHurt:()=>{S.sheet.none=!S.sheet.none;if(S.sheet.none)S.sheet.hurt=[];render(true)},
- finSave:()=>{const A=S.active,sh=S.sheet;const w={start:A.start,end:Date.now(),date:dstr(new Date(A.start)),name:A.name||'',ex:A.ex.map(x=>({name:x.name,sets:x.sets.map(s=>({w:num(s.w),r:num(s.r)}))})),pains:A.pains,mood:sh.mood||0,hurt:sh.hurt,note:sh.note.trim()};
+ finSave:()=>{const A=S.active,sh=S.sheet;const w={start:A.start,end:Date.now(),date:dstr(new Date(A.start)),name:A.name||'',ex:A.ex.map(x=>({name:x.name,sets:x.sets.map(s=>({w:num(s.w),r:num(s.r)})),...(x.reps?{plan:String(x.reps)}:{}),...(String(x.note||'').trim()?{note:String(x.note).trim()}:{})})),pains:A.pains,mood:sh.mood||0,hurt:sh.hurt,note:sh.note.trim()};
   const id=newId();put('workouts',id,w);S.stale=false;S.finished=true;S.active=null;S.rest=null;S.sheet={k:'done',id};saveActive();render(true);scrollTo(0,0)},
  rep:i=>{closeFocus();shareReport(i)},
  repImg:i=>shareImg(i),
  look:i=>openFocus(i),
+ cardio:i=>{const w=S.workouts.find(x=>x.id===i);if(!w)return;closeFocus();S.sheet={k:'cardio',id:i,v:w.cardio||'',had:!!w.cardio};render(true)},
+ cardioSave:()=>{const sh=S.sheet,w=S.workouts.find(x=>x.id===sh.id);if(!w)return;const v=String(sh.v||'').trim().slice(0,120);if(v)w.cardio=v;else delete w.cardio;put('workouts',w.id,w);S.sheet=null;toast(v?'Кардіо додано':'Кардіо прибрано');render(true)},
+ cardioDel:()=>{const sh=S.sheet,w=S.workouts.find(x=>x.id===sh.id);if(!w)return;delete w.cardio;put('workouts',w.id,w);S.sheet=null;toast('Кардіо прибрано');render(true)},
  vPlay:(i,j)=>playVideo(i,j),
  anim:i=>{if(!window.FormaAnim)return;S.sheet={k:'anim',id:i};render(true)},
  vDel:i=>{const x=S.draft&&S.draft.ex[+i];if(!x)return;delete x.vid;delete x.vsize;render(true)},
