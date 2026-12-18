@@ -100,8 +100,8 @@ function vTrain(){
  </section>
  <section class=card>
  <h2>План від тренера</h2>
- <p class=muted>Встав текст, по рядку на вправу: «Жим лежачи 4×10 60 кг».</p>
- <textarea data-b=imp rows=6 placeholder="Жим лежачи 4×10 60 кг&#10;Тяга верхнього блоку 4×12 45 кг">${esc(S.imp)}</textarea>
+ <p class=muted>Встав текст, по рядку на вправу: «Жим штанги лежачи 16/12/10/10» або «Віджимання 4 на максимум». Назви перевіряю на помилки.</p>
+ <textarea data-b=imp rows=6 placeholder="Розводка гантель 16/12/10/10&#10;Віджимання 4 на максимум">${esc(S.imp)}</textarea>
  <div class=row><button class=btn data-a=parse>Розібрати</button><button class=ghost data-a=newPlan>Скласти вручну</button></div>
  </section>
  <section><h2>Історія</h2>${S.workouts.length?S.workouts.slice(0,S.histN).map(wCard).join('')+(S.workouts.length>S.histN?'<button class=link data-a=more15>Показати ще</button>':''):'<p class=muted>Тут з’являться завершені тренування.</p>'}</section>`}
@@ -208,14 +208,14 @@ function vActive(){
  <div class=row><input data-b=newEx placeholder="Нова вправа" value="${esc(S.newEx)}" aria-label="Назва нової вправи"><button class=ghost data-a=addEx>Додати</button></div>
  <p class=muted>Відпочинок ${S.settings.restSet} с між підходами і ${S.settings.restEx} с між вправами. Змінити можна в налаштуваннях.</p></section>`}
 
-function vDraft(){const D=S.draft;
- return `<section class=card><h2>${D.id?'Змінити план':'Новий план'}</h2>
+function vDraft(){const D=S.draft,V=vocab();
+ return `<section class=card><h2>${D.id?'Змінити план':'Новий план'}</h2><div id=detop>${errTop(draftErrs())}</div>
  <label>Назва<input data-b=draft.name value="${esc(D.name)}" placeholder="Напр. Груди і трицепс"></label>
- ${D.ex.map((x,i)=>`<div class=dx><input data-b="draft.ex.${i}.name" value="${esc(x.name)}" placeholder="Назва вправи" aria-label="Вправа ${i+1}"><div class=g3><label>Підходи<input inputmode=numeric data-b="draft.ex.${i}.sets" value="${esc(x.sets)}" placeholder="${S.settings.sets}"></label><label>Повтори<input data-b="draft.ex.${i}.reps" value="${esc(x.reps)}"></label><label>Вага, кг<input inputmode=decimal data-b="draft.ex.${i}.weight" value="${esc(x.weight)}"></label></div><label>Нотатка<input data-b="draft.ex.${i}.note" value="${esc(x.note)}" placeholder="Темп, на кожну руку…"></label>
+ ${D.ex.map((x,i)=>{const eh=String(x.name||'').trim()?errHtml(x,i,V):'';return `<div class="dx${eh?' bad':''}"><input data-b="draft.ex.${i}.name" value="${esc(x.name)}" placeholder="Назва вправи" aria-label="Вправа ${i+1}"><div id=de${i}>${eh}</div><div class=g3><label>Підходи<input inputmode=numeric data-b="draft.ex.${i}.sets" value="${esc(x.sets)}" placeholder="${S.settings.sets}"></label><label>Повтори<input data-b="draft.ex.${i}.reps" value="${esc(x.reps)}"></label><label>Вага, кг<input inputmode=decimal data-b="draft.ex.${i}.weight" value="${esc(x.weight)}"></label></div><label>Нотатка<input data-b="draft.ex.${i}.note" value="${esc(x.note)}" placeholder="Темп, на кожну руку…"></label>
  <label>Посилання на вправу<input type=url inputmode=url autocapitalize=off autocorrect=off data-b="draft.ex.${i}.url" value="${esc(x.url||'')}" placeholder="YouTube, Instagram, TikTok…"></label>
 
  <div class=row>${animId(x.name)?`<button class=ghost data-a=anim data-i="${animId(x.name)}">▶ Схема</button>`:''}${x.vbusy?'<span class="muted pulse">Зберігаю відео…</span>':x.vid?`<button class=ghost data-a=vPlay data-i="${esc(x.vid)}" data-j="${esc(x.name)}">▶ Відео${x.vsize?' · '+mb(x.vsize):''}</button><button class=link data-a=vDel data-i=${i}>Прибрати відео</button>`:`<label class="ghost file">+ Відео з телефону<input type=file accept="video/*" data-f=vid data-i=${i}></label>`}</div>
- <button class=link data-a=dDel data-i=${i}>Прибрати вправу</button></div>`).join('')}
+ <button class=link data-a=dDel data-i=${i}>Прибрати вправу</button></div>`}).join('')}
  <div class=row><button class=ghost data-a=dAdd>+ Вправа</button></div>
  <p class=muted>Відео з Фото чи Файлів зберігається тільки в додатку на цьому телефоні й працює без інтернету. Кілька коротких роликів — нормально, багато довгих займуть місце. У копію даних відео не входять, лише посилання.</p>
  <div class=row><button class="btn big" data-a=dStart>Почати тренування</button></div>
@@ -495,7 +495,7 @@ document.addEventListener('focusout',()=>setTimeout(()=>{if(!dirty)return;const 
 
 /* ---------- backup ---------- */
 function exportData(){
- const data={app:'forma-pwa',v:1,at:new Date().toISOString(),settings:S.settings};for(const n of COLS)data[n]=S[n];
+ const data={app:'forma-pwa',v:1,at:new Date().toISOString(),settings:S.settings,dict:LS.get('dict',[])};for(const n of COLS)data[n]=S[n];
  const name='forma-'+today()+'.json',txt=JSON.stringify(data);
  const done=()=>{LS.set('lastBackup',Date.now());toast('Копію збережено');render(true)};
  const dl=()=>{const u=URL.createObjectURL(new Blob([txt],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);done()};
@@ -509,6 +509,7 @@ function importData(file){if(!file)return;const rd=new FileReader();
   for(const n of COLS){if(!Array.isArray(d[n]))continue;const m=new Map(S[n].map(x=>[x.id,x]));
    for(const x of d[n]){if(!x||typeof x!=='object'||!x.id)continue;m.has(x.id)?upd++:added++;m.set(String(x.id),x)}
    S[n]=[...m.values()].sort(SORT[n]);LS.set(n,S[n])}
+  if(Array.isArray(d.dict)){const cur=LS.get('dict',[]);for(const w of d.dict)if(typeof w==='string'&&w.length<40&&!cur.includes(w))cur.push(w);LS.set('dict',cur)}
   if(d.settings&&typeof d.settings==='object'){S.settings=merge(d.settings);LS.set('settings',S.settings);if(S.sheet&&S.sheet.k==='set')S.sheet.v=clone(S.settings)}
   S.impMsg=`Готово: додано ${added}, оновлено ${upd}.`;render(true)};
  rd.readAsText(file)}
@@ -518,7 +519,26 @@ function startRest(kind){const sec=kind==='ex'?num(S.settings.restEx):num(S.sett
 function startFrom(p){unlockAudio();S.active={start:Date.now(),name:(p&&p.name)||'',cur:0,ex:((p&&p.ex)||[]).map(x=>({name:x.name,sets_n:parseInt(x.sets)||0,reps:String(x.reps||''),weight:num(x.weight)||'',note:x.note||'',url:x.url||'',vid:x.vid||'',sets:[]})),pains:[]};
  S.finished=false;S.rest=null;S.iw=S.ir=undefined;S.tab='train';saveActive();wake();render(true);scrollTo(0,0)}
 function cleanPlan(D){return{name:String(D.name||'').trim()||'План '+fdate(today()),ex:D.ex.filter(x=>String(x.name).trim()).map(x=>({name:String(x.name).trim(),sets:parseInt(x.sets)||0,reps:String(x.reps||'').trim(),weight:num(x.weight),note:String(x.note||'').trim(),...(normUrl(x.url)?{url:normUrl(x.url)}:{}),...(x.vid?{vid:x.vid,vsize:x.vsize||0}:{})})),t:Date.now()}}
-function localParse(t){return t.split(/\n+/).map(l=>l.trim()).filter(Boolean).map(l=>{let sets='',reps='',weight='',url='';const lk=l.match(/https?:\/\/\S+/i);if(lk){url=lk[0];l=l.replace(lk[0],' ').trim()}let m=l.match(/(\d+)\s*[xх×*]\s*(\d+(?:\s*[-–]\s*\d+)?)/i);if(m){sets=+m[1];reps=m[2].replace(/\s/g,'')}else if((m=l.match(/\d+(?:\s*\/\s*\d+)+/))){reps=m[0].replace(/\s/g,'');sets=reps.split('/').length}else if((m=l.match(/(\d+)\s*(?:підх\S*\s*)?(?:на|по|x|х|×)?\s*макс\S*/i))){sets=+m[1];reps='макс'}const w=l.match(/(\d+(?:[.,]\d+)?)\s*кг/i);if(w)weight=num(w[1]);const name=l.replace(m?m[0]:'','').replace(w?w[0]:'','').replace(/^[\d.)\-•*\s]+/,'').replace(/[\s,;:–-]+$/,'').trim();return{name,sets,reps,weight,note:'',url}}).filter(x=>x.name)}
+function localParse(t){return t.split(/\n+/).map(l=>l.trim()).filter(Boolean).map(l=>{let sets='',reps='',weight='',url='',tail='bad';const lk=l.match(/https?:\/\/\S+/i);if(lk){url=lk[0];l=l.replace(lk[0],' ').trim()}let m=l.match(/(\d+)\s*[xх×*]\s*(\d+(?:\s*[-–]\s*\d+)?)/i);if(m){sets=+m[1];reps=m[2].replace(/\s/g,'')}else if((m=l.match(/\d+(?:\s*\/\s*\d+)+/))){reps=m[0].replace(/\s/g,'');sets=reps.split('/').length}else if((m=l.match(/(\d+)\s*(?:підх\S*\s*)?(?:на|по|x|х|×)?\s*макс\S*/i))){sets=+m[1];reps='макс'}if(m&&sets>0&&reps)tail='';const w=l.match(/(\d+(?:[.,]\d+)?)\s*кг/i);if(w)weight=num(w[1]);const name=l.replace(m?m[0]:'','').replace(w?w[0]:'','').replace(/^[\d.)\-•*\s]+/,'').replace(/[\s,;:–-]+$/,'').trim();return{name,sets,reps,weight,note:'',url,tail}}).filter(x=>x.name)}
+/* ---------- перевірка назв вправ ---------- */
+const VOC_BASE='ez або арнольд арнольда берпі блок блоку блоків блоці боки болгарська болгарський болгарські брусах бруси брусся біг бігу бік біцепс біцепса біцепси в вбік вгору вертикальна вертикальний вертикального верхнього верхній випад випадами випади випадів вис висом висі вниз вперед вузький вузьким від відведення відведеннями віджимання віджиманнями віджимань гантелей гантелею гантель гантельна гантельний гантелю гантеля гантелями гантелі гир гирею гирю гиря гирі гоблет голови головою голову горизонтальна горизонтальний горизонтального горизонтальній гриф грифа грифом грудей груди грудних грудні грудь гума гумка гумкою гумою гіперекстензія гіперекстензії двома до еспандер еспандером жим жими жимова жимом жиму з за зведення зводження зворотний зворотним згинання зі й кожною кожну кожній колін коліна колінами колінах коліні кросовер кросовера кросовері лава лавка лавки лаву лавці лаві лежачи лежачий лежачі литки литкові литок мах махами махи махів мертва мертвій молот молоти молотки молоток між на над назад нахил нахилом нахилу нахилі нейтральним нижнього нижній нога ногами ноги ногою ногу носках носки носок ніг обернений оберненим обома один одна одним одноручна одноручний одноручну одною одну одній однією перед перекладина перекладині планка планки плече плечей плечем плечі по похила похилою похилої похилу похилій пояс пояса поясу прес преса пресу приведення присід присідання присідань присіди прогулянка прямим пуловер під підборіддю підборіддя підйом підйоми підйомом підйому підтягування підтягувань резинка резинкою розведення розводка розводки розводку розгинання рук руками руки рукою руку румунська румунській руці себе середнім сидячи сидячий сидячі скакалка скакалкою скручування скручувань сміт сміта смітта сміті собою собі спина спини спину становa станова становою сторони сторону сторін стоячи стоячий стоячі стрибки стрибків сумо сідниць сідниці сідничний т-гриф т-грифа та тренажер тренажера тренажерах тренажері трицепс трицепса трицепси турнік турніку тяга тяги тягою тягу тяжка у фермерська французька французький фронтальна фронтальне фронтальний фронтальні хамер хаммер хаммері хват хватом ходьба через широкий широким шию шиї шраги шрагів штанга штанги штангою штангу штанзі і із ізолюючий ікри'.split(' ');
+function wnorm(w){return String(w||'').toLowerCase().replace(/[’ʼ`ʹ]/g,"'").replace(/ё/g,'е')}
+function vocab(){const v=new Set(VOC_BASE);for(const w of LS.get('dict',[]))v.add(wnorm(w));return v}
+function nameWords(n){return (wnorm(n).match(/[a-zа-яіїєґ'][a-zа-яіїєґ'-]*/gi)||[]).map(w=>w.replace(/^[-']+|[-']+$/g,'')).filter(Boolean)}
+function lev(a,b){if(a===b)return 0;const m=a.length,n=b.length;let p=Array.from({length:n+1},(_,j)=>j);for(let i=1;i<=m;i++){const c=[i];for(let j=1;j<=n;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=c}return p[n]}
+function nearW(w,V){let best='',bd=99;const lim=w.length<=4?1:w.length<=8?2:3;for(const x of V){if(Math.abs(x.length-w.length)>lim)continue;const d=lev(w,x)+(x[0]===w[0]?0:0.5);if(d<bd){bd=d;best=x}}return bd<=lim?best:''}
+function fixCase(src,rep){return src[0]===src[0].toUpperCase()&&src[0]!==src[0].toLowerCase()?rep[0].toUpperCase()+rep.slice(1):rep}
+function exErr(x,V){V=V||vocab();const name=String(x.name||'');const bad=[...new Set(nameWords(name).filter(w=>!V.has(w)&&!w.split('-').every(p=>V.has(p))))];
+ let sug='';if(bad.length){let out=name,ok=true;for(const w of bad){const r=nearW(w,V);if(!r){ok=false;continue}out=out.replace(new RegExp('(^|[^a-zа-яіїєґ\'’ʼ])('+w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+')(?=$|[^a-zа-яіїєґ\'’ʼ])','iu'),(a,pre,orig)=>pre+fixCase(orig,r))}if(out!==name)sug=out}
+ const tail=x.tail==='bad'&&!(parseInt(x.sets)>0&&String(x.reps||'').trim());
+ return{bad,sug,tail,any:bad.length>0||tail}}
+function draftErrs(){if(!S.draft)return 0;const V=vocab();return S.draft.ex.filter(x=>String(x.name||'').trim()&&exErr(x,V).any).length}
+function errHtml(x,i,V){const E=exErr(x,V);if(!E.any)return '';let h='';
+ if(E.bad.length)h+=`<p class=derr>Помилка в назві вправи, перевір орфографію: ${E.bad.map(w=>'«'+esc(w)+'»').join(', ')}.</p>${E.sug?`<p class=muted>Може, «${esc(E.sug)}»?</p>`:''}<div class=row>${E.sug?`<button class=btn data-a=dFix data-i=${i}>Виправити</button>`:''}<button class=ghost data-a=dKeep data-i=${i}>Залишити як є</button></div>`;
+ if(E.tail)h+=`<p class=derr>Не розпізнав підходи. Впиши підходи й повтори або виправ рядок у тексті тренера (формат 16/12/10/10 чи «4 на максимум»).</p>`;
+ return h}
+function errTop(n){return n?`<p class="derr top">Збій: ${n===1?'1 вправа з помилкою':n+' вправи з помилками'}. Поки не виправиш, план не збережеться.</p>`:''}
+function refreshErrs(){if(!S.draft)return;const V=vocab();S.draft.ex.forEach((x,i)=>{const b=$('#de'+i);if(b){const h=String(x.name||'').trim()?errHtml(x,i,V):'';b.innerHTML=h;const dx=b.closest('.dx');if(dx)dx.classList.toggle('bad',!!h)}});const t=$('#detop');if(t)t.innerHTML=errTop(draftErrs())}
 function pushScan(item){if(!S.scan||S.scan.busy||S.scan.editId)S.scan={items:[]};S.scan.msg='';item.focus=1;S.scan.items.push(item);render(true)}
 function mdFrom(m){m=m||{};return{id:m.id||'',name:m.name||'',dose:m.dose||'',kind:m.kind||'daily',daysT:(m.days||[]).join(', '),wd:clone(m.wd||[]),n:m.n||'',dates:clone(m.dates||[]),dIn:'',timesT:(m.times||[]).join(', '),start:m.start||today(),end:m.end||'',note:m.note||'',off:!!m.off,t:m.t||Date.now()}}
 
@@ -534,12 +554,14 @@ const ACT={
  delPlan:i=>{S.confirm='';del('plans',i);render(true);gcVideos()},
  delW:i=>{S.confirm='';del('workouts',i);render(true)},
  newPlan:()=>{S.draft={name:'',ex:[{name:'',sets:'',reps:'',weight:'',note:''}]};render(true);scrollTo(0,0)},
- parse:()=>{const txt=S.imp.trim();if(!txt){toast('Встав текст плану');return}const ex=localParse(txt).slice(0,30);if(!ex.length){toast('Не знайшов вправ. Склади план вручну.');return}S.draft={name:'',ex};render(true);scrollTo(0,0)},
+ parse:()=>{const txt=S.imp.trim();if(!txt){toast('Встав текст плану');return}const ex=localParse(txt).slice(0,30);if(!ex.length){toast('Не знайшов вправ. Склади план вручну.');return}S.draft={name:'',ex};render(true);scrollTo(0,0);const n=draftErrs();if(n)toast('Збій: помилка в назві вправи, перевір орфографію')},
  dAdd:()=>{S.draft.ex.push({name:'',sets:'',reps:'',weight:'',note:''});render(true)},
  dDel:i=>{S.draft.ex.splice(+i,1);render(true)},
+ dFix:i=>{const x=S.draft&&S.draft.ex[+i];if(!x)return;const E=exErr(x);if(E.sug)x.name=E.sug;render(true)},
+ dKeep:i=>{const x=S.draft&&S.draft.ex[+i];if(!x)return;const E=exErr(x);if(E.bad.length){const d=LS.get('dict',[]);for(const w of E.bad)if(!d.includes(w))d.push(w);LS.set('dict',d);toast('Запам’ятав: '+E.bad.join(', '))}render(true)},
  dCancel:()=>{S.draft=null;render(true);gcVideos()},
- dSave:()=>{const p=cleanPlan(S.draft);if(!p.ex.length){toast('Додай хоча б одну вправу');return}put('plans',S.draft.id||newId(),p);S.draft=null;S.imp='';toast('План збережено');render(true);gcVideos()},
- dStart:()=>{const p=cleanPlan(S.draft);if(!p.ex.length){toast('Додай хоча б одну вправу');return}put('plans',S.draft.id||newId(),p);S.draft=null;S.imp='';startFrom(p)},
+ dSave:()=>{if(draftErrs()){toast('Збій: спершу виправ помилки в назвах');render(true);scrollTo(0,0);return}const p=cleanPlan(S.draft);if(!p.ex.length){toast('Додай хоча б одну вправу');return}put('plans',S.draft.id||newId(),p);S.draft=null;S.imp='';toast('План збережено');render(true);gcVideos()},
+ dStart:()=>{if(draftErrs()){toast('Збій: спершу виправ помилки в назвах');render(true);scrollTo(0,0);return}const p=cleanPlan(S.draft);if(!p.ex.length){toast('Додай хоча б одну вправу');return}put('plans',S.draft.id||newId(),p);S.draft=null;S.imp='';startFrom(p)},
  setDone:()=>{const A=S.active,e=A.ex[A.cur];if(!e)return;const pre=prefill(e);const w=num(S.iw??pre.w),r=num(S.ir??pre.r);if(!r){toast('Вкажи кількість повторів');return}
   e.sets.push({w,r,t:Date.now()});S.iw=S.ir=undefined;
   if(e.sets.length<target(e))startRest('set');
@@ -621,7 +643,7 @@ const ACT={
 function setPath(p,v){const k=p.split('.');let o=S;for(let n=0;n<k.length-1;n++){o=o==null?null:o[k[n]];if(o==null)return}o[k[k.length-1]]=v}
 document.addEventListener('click',e=>{const sh=$('#sheet');if(e.target===sh){ACT.close();return}
  const b=e.target.closest('[data-a]');if(!b||b.disabled)return;unlockAudio();const f=ACT[b.dataset.a];if(f){e.preventDefault();f(b.dataset.i,b.dataset.j,b)}});
-document.addEventListener('input',e=>{const el=e.target;if(el.dataset&&el.dataset.b){setPath(el.dataset.b,el.value);if(S.active&&(el.dataset.b==='iw'||el.dataset.b==='ir'))saveActive();if(el.dataset.b==='fq'){const l=$('#pl');if(l)l.innerHTML=prodChips()}
+document.addEventListener('input',e=>{const el=e.target;if(el.dataset&&el.dataset.b){setPath(el.dataset.b,el.value);if(S.active&&(el.dataset.b==='iw'||el.dataset.b==='ir'))saveActive();if(el.dataset.b==='fq'){const l=$('#pl');if(l)l.innerHTML=prodChips()}if(/^draft\.ex\.\d+\.(name|sets|reps)$/.test(el.dataset.b)){clearTimeout(S._et);S._et=setTimeout(refreshErrs,350)}
   const m=el.dataset.b.match(/^scan\.items\.(\d+)\.name$/);if(m){const box=$('#ac'+m[1]);if(box){const L=foodFind(el.value,6);S.acRes[m[1]]=L;box.innerHTML=L.map((x,j)=>resBtn(x,'acPick',m[1],j)).join('')}}}});
 document.addEventListener('change',e=>{const el=e.target;const ff=el.dataset&&el.dataset.f;if(ff==='imp'){importData(el.files&&el.files[0]);el.value=''}else if(ff==='photo'){photo(el.files&&el.files[0]);el.value=''}else if(ff==='bcph'){bcPhoto(el.files&&el.files[0]);el.value=''}else if(ff==='vid'){addVideo(el.dataset.i,el.files&&el.files[0]);el.value=''}else if(el.tagName==='SELECT'&&el.dataset.b){setPath(el.dataset.b,el.value);render(true)}});
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset){const b=e.target.dataset.b;if(b==='newEx'){e.preventDefault();ACT.addEx()}else if(b==='ft'){e.preventDefault();ftGo()}else if(b==='sheet.code'){e.preventDefault();ACT.bcGo()}}});
