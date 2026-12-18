@@ -120,13 +120,32 @@ function wCard(w){const open=S.open[w.id];const min=Math.max(1,Math.round(((w.en
  return `<article class=wc><button class=wh data-a=toggle data-i="${esc(w.id)}" aria-expanded="${open?'true':'false'}"><b>${esc(fdt(w.start))} · ${esc(w.name||'Без плану')}</b><span class=muted>${min} хв · ${Math.round(vol(w))} кг загалом${w.mood?' · настрій: '+MOOD[w.mood]:''}</span>${hurt.length?`<span class=warn>Боліло: ${esc(hurt.join(', '))}</span>`:''}</button>
  ${open?`<div class=wd>${(w.ex||[]).filter(e=>e.sets&&e.sets.length).map(e=>`<p><b>${esc(e.name)}</b><br><span class=muted>${e.sets.map(s=>esc(fmtSet(s))).join(' · ')}</span></p>`).join('')}${(w.pains||[]).length?`<p class=warn>${w.pains.map(p=>esc(p.part+(p.side?' ('+p.side.toLowerCase()+')':'')+(p.note?': '+p.note:'')+(p.ex?' — на «'+p.ex+'»':''))).join('<br>')}</p>`:''}${w.note?`<p class=muted>${esc(w.note)}</p>`:''}<div class=row><button class=btn data-a=rep data-i="${esc(w.id)}">Звіт тренеру</button>${confirmBtn('delW',w.id,'Видалити')}</div></div>`:''}</article>`}
 
+/* ---------- exercise links and videos ---------- */
+function normUrl(u){u=String(u||'').trim();if(!u)return '';if(!/^https?:\/\//i.test(u)){if(/^[\w-]+(\.[\w-]+)+(\/|$)/.test(u))u='https://'+u;else return ''}try{const x=new URL(u);return /^https?:$/.test(x.protocol)?x.href:''}catch(e){return ''}}
+function howTo(e){let url=e.url||'',vid=e.vid||'';if(!url||!vid){const k=key(e.name);for(const p of S.plans)for(const x of (p.ex||[]))if(key(x.name)===k){if(!url&&x.url)url=x.url;if(!vid&&x.vid)vid=x.vid}}return{url,vid}}
+function howBtns(e){const h=howTo(e);if(!h.url&&!h.vid)return '';return `<div class=row>${h.vid?`<button class=ghost data-a=vPlay data-i="${esc(h.vid)}" data-j="${esc(e.name)}">▶ Відео вправи</button>`:''}${h.url?`<a class=ghost href="${esc(h.url)}" target=_blank rel=noopener>Як робити ↗</a>`:''}</div>`}
+const VDB={db:null,open(){return this.db||(this.db=new Promise((res,rej)=>{const r=indexedDB.open('forma-video',1);r.onupgradeneeded=()=>r.result.createObjectStore('v');r.onsuccess=()=>res(r.result);r.onerror=()=>{this.db=null;rej(r.error)}}))},
+ async tx(mode,fn){const db=await this.open();return new Promise((res,rej)=>{const t=db.transaction('v',mode),q=fn(t.objectStore('v'));t.oncomplete=()=>res(q&&q.result);t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error)})},
+ put(k,b){return this.tx('readwrite',s=>s.put(b,k))},get(k){return this.tx('readonly',s=>s.get(k))},del(k){return this.tx('readwrite',s=>s.delete(k))},keys(){return this.tx('readonly',s=>s.getAllKeys())}};
+const mb=n=>n<104858?'менше 0.1 МБ':(n/1048576).toFixed(n<10485760?1:0)+' МБ';
+async function addVideo(i,file){if(!file||!S.draft||!S.draft.ex[+i])return;const x=S.draft.ex[+i];
+ if(!/^video\//.test(file.type||'')&&!/\.(mp4|mov|m4v|webm)$/i.test(file.name||'')){toast('Це не відео');return}
+ x.vbusy=1;render(true);const id='v'+newId();
+ try{await VDB.put(id,file);x.vid=id;x.vsize=file.size;delete x.vbusy;toast(file.size>60*1048576?'Відео додано, але воно велике ('+mb(file.size)+'). Краще коротші ролики.':'Відео додано');}
+ catch(e){delete x.vbusy;toast('Не вдалося зберегти відео. Може, на телефоні мало місця.')}
+ render(true)}
+async function gcVideos(){try{const used=new Set();for(const p of S.plans)for(const x of (p.ex||[]))if(x.vid)used.add(x.vid);if(S.draft)for(const x of S.draft.ex)if(x.vid)used.add(x.vid);if(S.active)for(const x of S.active.ex)if(x.vid)used.add(x.vid);
+ for(const k of await VDB.keys())if(!used.has(k))await VDB.del(k)}catch(e){}}
+let vUrl=null;
+async function playVideo(id,name){try{const b=await VDB.get(id);if(!b){toast('Відео не знайшов на цьому телефоні. Додай його ще раз у плані.');return}if(vUrl)URL.revokeObjectURL(vUrl);vUrl=URL.createObjectURL(b);S.sheet={k:'vid',src:vUrl,name};render(true)}catch(e){toast('Не вдалося відкрити відео')}}
+
 function vActive(){
  const A=S.active,e=A.ex[A.cur];
  let top='';
  if(S.rest){const r=S.rest;top=`<div class=timer><svg viewBox="0 0 200 200" class=ring aria-hidden=true><circle cx=100 cy=100 r=90 class=trk /><circle cx=100 cy=100 r=90 class=prg id=rp pathLength=100 /></svg><div class=tt><span class=lbl>${r.kind==='ex'?'Відпочинок перед новою вправою':'Відпочинок'}</span><b id=rt>${fmtT(left())}</b><span class=lbl>Далі: ${esc(e?e.name+' · підхід '+(e.sets.length+1):'')}</span></div></div>
  <div class=row><button class="btn big" data-a=skip>Пропустити відпочинок</button><button class=ghost data-a=plus30>+30 с</button></div>`}
  if(e){const n=e.sets.length+1,t=target(e),pre=prefill(e);
-  top+=`<div class=now><span class=lbl>Вправа ${A.cur+1} з ${A.ex.length} · підхід ${n} з ${t}${n>t?' (додатковий)':''}</span><h1>${esc(e.name)}</h1>${e.reps||e.weight||e.note?`<p class=muted>План: ${t}×${esc(e.reps||'?')}${e.weight?' · '+esc(e.weight)+' кг':''}${e.note?' · '+esc(e.note):''}</p>`:''}${histBig(e.name)}
+  top+=`<div class=now><span class=lbl>Вправа ${A.cur+1} з ${A.ex.length} · підхід ${n} з ${t}${n>t?' (додатковий)':''}</span><h1>${esc(e.name)}</h1>${e.reps||e.weight||e.note?`<p class=muted>План: ${t}×${esc(e.reps||'?')}${e.weight?' · '+esc(e.weight)+' кг':''}${e.note?' · '+esc(e.note):''}</p>`:''}${histBig(e.name)}${howBtns(e)}
   <div class=inp2><label>Вага, кг<input id=iw inputmode=decimal data-b=iw value="${esc(S.iw??pre.w)}"></label><label>Повтори<input id=ir inputmode=numeric data-b=ir value="${esc(S.ir??pre.r)}"></label></div>
   ${S.rest?'':'<button class="btn big" data-a=setDone>Підхід виконано</button>'}</div>`}
  else top+=`<div class=now><h1>Додай першу вправу</h1><p class=muted>Впиши назву внизу.</p></div>`;
@@ -140,8 +159,12 @@ function vActive(){
 function vDraft(){const D=S.draft;
  return `<section class=card><h2>${D.id?'Змінити план':'Новий план'}</h2>
  <label>Назва<input data-b=draft.name value="${esc(D.name)}" placeholder="Напр. Груди і трицепс"></label>
- ${D.ex.map((x,i)=>`<div class=dx><input data-b="draft.ex.${i}.name" value="${esc(x.name)}" placeholder="Назва вправи" aria-label="Вправа ${i+1}"><div class=g3><label>Підходи<input inputmode=numeric data-b="draft.ex.${i}.sets" value="${esc(x.sets)}" placeholder="${S.settings.sets}"></label><label>Повтори<input data-b="draft.ex.${i}.reps" value="${esc(x.reps)}"></label><label>Вага, кг<input inputmode=decimal data-b="draft.ex.${i}.weight" value="${esc(x.weight)}"></label></div><label>Нотатка<input data-b="draft.ex.${i}.note" value="${esc(x.note)}" placeholder="Темп, на кожну руку…"></label><button class=link data-a=dDel data-i=${i}>Прибрати вправу</button></div>`).join('')}
+ ${D.ex.map((x,i)=>`<div class=dx><input data-b="draft.ex.${i}.name" value="${esc(x.name)}" placeholder="Назва вправи" aria-label="Вправа ${i+1}"><div class=g3><label>Підходи<input inputmode=numeric data-b="draft.ex.${i}.sets" value="${esc(x.sets)}" placeholder="${S.settings.sets}"></label><label>Повтори<input data-b="draft.ex.${i}.reps" value="${esc(x.reps)}"></label><label>Вага, кг<input inputmode=decimal data-b="draft.ex.${i}.weight" value="${esc(x.weight)}"></label></div><label>Нотатка<input data-b="draft.ex.${i}.note" value="${esc(x.note)}" placeholder="Темп, на кожну руку…"></label>
+ <label>Посилання на вправу<input type=url inputmode=url autocapitalize=off autocorrect=off data-b="draft.ex.${i}.url" value="${esc(x.url||'')}" placeholder="YouTube, Instagram, TikTok…"></label>
+ <div class=row>${x.vbusy?'<span class="muted pulse">Зберігаю відео…</span>':x.vid?`<button class=ghost data-a=vPlay data-i="${esc(x.vid)}" data-j="${esc(x.name)}">▶ Відео${x.vsize?' · '+mb(x.vsize):''}</button><button class=link data-a=vDel data-i=${i}>Прибрати відео</button>`:`<label class="ghost file">+ Відео з телефону<input type=file accept="video/*" data-f=vid data-i=${i}></label>`}</div>
+ <button class=link data-a=dDel data-i=${i}>Прибрати вправу</button></div>`).join('')}
  <div class=row><button class=ghost data-a=dAdd>+ Вправа</button></div>
+ <p class=muted>Відео з Фото чи Файлів зберігається тільки в додатку на цьому телефоні й працює без інтернету. Кілька коротких роликів — нормально, багато довгих займуть місце. У копію даних відео не входять, лише посилання.</p>
  <div class=row><button class="btn big" data-a=dStart>Почати тренування</button></div>
  <div class=row><button class=ghost data-a=dSave>Зберегти план</button><button class=ghost data-a=dCancel>Скасувати</button></div></section>`}
 
@@ -362,6 +385,7 @@ function vSheet(){const sh=S.sheet,A=S.active;
  <label>Нотатка<textarea data-b=sheet.note rows=2 placeholder="Як самопочуття, що змінити наступного разу">${esc(sh.note)}</textarea></label>
  <div class=row><button class="btn big" data-a=finSave>Зберегти тренування</button></div>
  <div class=row><button class=ghost data-a=close>Продовжити</button>${S.confirm==='discard'?'<button class=danger data-a=discard>Точно скасувати?</button>':'<button class=ghost data-a=ask data-i=discard>Скасувати без збереження</button>'}</div>`;
+ if(sh.k==='vid')return `<h2>${esc(sh.name||'Відео')}</h2><video class=vplay src="${esc(sh.src)}" controls playsinline autoplay loop></video><div class=row><button class=ghost data-a=close>Закрити</button></div>`;
  if(sh.k==='done'){const w=S.workouts.find(x=>x.id===sh.id);return `<h2>Тренування збережено</h2>${w?`<p class=muted>${esc(w.name||'Без плану')} · ${Math.round(vol(w))} кг загалом</p>`:''}
  <div class=row><button class="btn big" data-a=rep data-i="${esc(sh.id)}">Надіслати звіт тренеру</button></div>
  <p class=muted>Відкриється меню «Поділитися»: обери Telegram, Viber чи інший месенджер і чат тренера.</p>
@@ -399,7 +423,7 @@ function draw(){
  $('#hd').innerHTML=`<b>Форма</b>${pill}<button class=link data-a=settings>Налаштування</button>`;
  $('main').innerHTML=backupNote()+(S.tab==='train'?vTrain():S.tab==='stats'?vStats():S.tab==='meds'?vMeds():vFood());
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.i===S.tab));
- const sh=$('#sheet');sh.hidden=!S.sheet;sh.innerHTML=S.sheet?`<div class=panel role=dialog aria-modal=true>${vSheet()}</div>`:'';
+ const sh=$('#sheet');sh.hidden=!S.sheet;const ov=sh.querySelector('video.vplay');if(!(S.sheet&&S.sheet.k==='vid'&&ov&&ov.getAttribute('src')===S.sheet.src))sh.innerHTML=S.sheet?`<div class=panel role=dialog aria-modal=true>${vSheet()}</div>`:'';
  if(S.sheet&&S.sheet.k==='bc')startCam();else if(camEl)stopCam();
  const fo=$('[data-focus]');if(fo){fo.focus();fo.removeAttribute('data-focus');if(S.scan)S.scan.items.forEach(x=>delete x.focus)}
  drawChart();tick(true)}
@@ -436,30 +460,30 @@ function importData(file){if(!file)return;const rd=new FileReader();
 
 /* ---------- actions ---------- */
 function startRest(kind){const sec=kind==='ex'?num(S.settings.restEx):num(S.settings.restSet);if(sec<=0)return;S.rest={end:Date.now()+sec*1000,total:sec,kind};lastBeep=0}
-function startFrom(p){unlockAudio();S.active={start:Date.now(),name:(p&&p.name)||'',cur:0,ex:((p&&p.ex)||[]).map(x=>({name:x.name,sets_n:parseInt(x.sets)||0,reps:String(x.reps||''),weight:num(x.weight)||'',note:x.note||'',sets:[]})),pains:[]};
+function startFrom(p){unlockAudio();S.active={start:Date.now(),name:(p&&p.name)||'',cur:0,ex:((p&&p.ex)||[]).map(x=>({name:x.name,sets_n:parseInt(x.sets)||0,reps:String(x.reps||''),weight:num(x.weight)||'',note:x.note||'',url:x.url||'',vid:x.vid||'',sets:[]})),pains:[]};
  S.finished=false;S.rest=null;S.iw=S.ir=undefined;S.tab='train';saveActive();wake();render(true);scrollTo(0,0)}
-function cleanPlan(D){return{name:String(D.name||'').trim()||'План '+fdate(today()),ex:D.ex.filter(x=>String(x.name).trim()).map(x=>({name:String(x.name).trim(),sets:parseInt(x.sets)||0,reps:String(x.reps||'').trim(),weight:num(x.weight),note:String(x.note||'').trim()})),t:Date.now()}}
-function localParse(t){return t.split(/\n+/).map(l=>l.trim()).filter(Boolean).map(l=>{let sets='',reps='',weight='';const m=l.match(/(\d+)\s*[xх×*]\s*(\d+(?:\s*[-–]\s*\d+)?)/i);if(m){sets=+m[1];reps=m[2].replace(/\s/g,'')}const w=l.match(/(\d+(?:[.,]\d+)?)\s*кг/i);if(w)weight=num(w[1]);const name=l.replace(m?m[0]:'','').replace(w?w[0]:'','').replace(/^[\d.)\-•*\s]+/,'').replace(/[\s,;:–-]+$/,'').trim();return{name,sets,reps,weight,note:''}}).filter(x=>x.name)}
+function cleanPlan(D){return{name:String(D.name||'').trim()||'План '+fdate(today()),ex:D.ex.filter(x=>String(x.name).trim()).map(x=>({name:String(x.name).trim(),sets:parseInt(x.sets)||0,reps:String(x.reps||'').trim(),weight:num(x.weight),note:String(x.note||'').trim(),...(normUrl(x.url)?{url:normUrl(x.url)}:{}),...(x.vid?{vid:x.vid,vsize:x.vsize||0}:{})})),t:Date.now()}}
+function localParse(t){return t.split(/\n+/).map(l=>l.trim()).filter(Boolean).map(l=>{let sets='',reps='',weight='',url='';const lk=l.match(/https?:\/\/\S+/i);if(lk){url=lk[0];l=l.replace(lk[0],' ').trim()}const m=l.match(/(\d+)\s*[xх×*]\s*(\d+(?:\s*[-–]\s*\d+)?)/i);if(m){sets=+m[1];reps=m[2].replace(/\s/g,'')}const w=l.match(/(\d+(?:[.,]\d+)?)\s*кг/i);if(w)weight=num(w[1]);const name=l.replace(m?m[0]:'','').replace(w?w[0]:'','').replace(/^[\d.)\-•*\s]+/,'').replace(/[\s,;:–-]+$/,'').trim();return{name,sets,reps,weight,note:'',url}}).filter(x=>x.name)}
 function pushScan(item){if(!S.scan||S.scan.busy||S.scan.editId)S.scan={items:[]};S.scan.msg='';item.focus=1;S.scan.items.push(item);render(true)}
 function mdFrom(m){m=m||{};return{id:m.id||'',name:m.name||'',dose:m.dose||'',kind:m.kind||'daily',daysT:(m.days||[]).join(', '),wd:clone(m.wd||[]),n:m.n||'',dates:clone(m.dates||[]),dIn:'',timesT:(m.times||[]).join(', '),start:m.start||today(),end:m.end||'',note:m.note||'',off:!!m.off,t:m.t||Date.now()}}
 
 const ACT={
  tab:i=>{S.tab=i;LS.set('tab',i);S.confirm='';render(true);scrollTo(0,0)},
  settings:()=>{S.impMsg='';S.sheet={k:'set',v:clone(S.settings),gkey:gkey(),gmsg:''};render(true)},
- close:()=>{S.sheet=null;S.confirm='';render(true)},
+ close:()=>{if(S.sheet&&S.sheet.k==='vid'&&vUrl){URL.revokeObjectURL(vUrl);vUrl=null}S.sheet=null;S.confirm='';render(true)},
  ask:i=>{S.confirm=i;render(true)},
  more15:()=>{S.histN+=15;render(true)},
  toggle:i=>{S.open[i]=!S.open[i];render(true)},
  start:i=>{startFrom(i?S.plans.find(p=>p.id===i):null)},
  editPlan:i=>{const p=S.plans.find(x=>x.id===i);if(!p)return;S.draft={id:p.id,name:p.name,ex:clone(p.ex||[]).map(x=>({...x,sets:x.sets||'',weight:x.weight||'',note:x.note||''}))};render(true);scrollTo(0,0)},
- delPlan:i=>{S.confirm='';del('plans',i);render(true)},
+ delPlan:i=>{S.confirm='';del('plans',i);render(true);gcVideos()},
  delW:i=>{S.confirm='';del('workouts',i);render(true)},
  newPlan:()=>{S.draft={name:'',ex:[{name:'',sets:'',reps:'',weight:'',note:''}]};render(true);scrollTo(0,0)},
  parse:()=>{const txt=S.imp.trim();if(!txt){toast('Встав текст плану');return}const ex=localParse(txt).slice(0,30);if(!ex.length){toast('Не знайшов вправ. Склади план вручну.');return}S.draft={name:'',ex};render(true);scrollTo(0,0)},
  dAdd:()=>{S.draft.ex.push({name:'',sets:'',reps:'',weight:'',note:''});render(true)},
  dDel:i=>{S.draft.ex.splice(+i,1);render(true)},
- dCancel:()=>{S.draft=null;render(true)},
- dSave:()=>{const p=cleanPlan(S.draft);if(!p.ex.length){toast('Додай хоча б одну вправу');return}put('plans',S.draft.id||newId(),p);S.draft=null;S.imp='';toast('План збережено');render(true)},
+ dCancel:()=>{S.draft=null;render(true);gcVideos()},
+ dSave:()=>{const p=cleanPlan(S.draft);if(!p.ex.length){toast('Додай хоча б одну вправу');return}put('plans',S.draft.id||newId(),p);S.draft=null;S.imp='';toast('План збережено');render(true);gcVideos()},
  dStart:()=>{const p=cleanPlan(S.draft);if(!p.ex.length){toast('Додай хоча б одну вправу');return}put('plans',S.draft.id||newId(),p);S.draft=null;S.imp='';startFrom(p)},
  setDone:()=>{const A=S.active,e=A.ex[A.cur];if(!e)return;const pre=prefill(e);const w=num(S.iw??pre.w),r=num(S.ir??pre.r);if(!r){toast('Вкажи кількість повторів');return}
   e.sets.push({w,r,t:Date.now()});S.iw=S.ir=undefined;
@@ -482,6 +506,8 @@ const ACT={
  finSave:()=>{const A=S.active,sh=S.sheet;const w={start:A.start,end:Date.now(),date:dstr(new Date(A.start)),name:A.name||'',ex:A.ex.map(x=>({name:x.name,sets:x.sets.map(s=>({w:num(s.w),r:num(s.r)}))})),pains:A.pains,mood:sh.mood||0,hurt:sh.hurt,note:sh.note.trim()};
   const id=newId();put('workouts',id,w);S.finished=true;S.active=null;S.rest=null;S.sheet={k:'done',id};saveActive();render(true);scrollTo(0,0)},
  rep:i=>shareReport(i),
+ vPlay:(i,j)=>playVideo(i,j),
+ vDel:i=>{const x=S.draft&&S.draft.ex[+i];if(!x)return;delete x.vid;delete x.vsize;render(true)},
  repCopy:()=>{const t=$('#reptxt');if(t){t.focus();t.select();try{document.execCommand('copy');toast('Скопійовано')}catch(e){}}},
  discard:()=>{S.finished=true;S.active=null;S.rest=null;S.sheet=null;S.confirm='';saveActive();render(true)},
  day:i=>{const n=addDays(S.day,+i);if(n<=today())S.day=n;S.scan=null;render(true)},
@@ -538,7 +564,7 @@ document.addEventListener('click',e=>{const sh=$('#sheet');if(e.target===sh){ACT
  const b=e.target.closest('[data-a]');if(!b||b.disabled)return;unlockAudio();const f=ACT[b.dataset.a];if(f){e.preventDefault();f(b.dataset.i,b.dataset.j,b)}});
 document.addEventListener('input',e=>{const el=e.target;if(el.dataset&&el.dataset.b){setPath(el.dataset.b,el.value);if(el.dataset.b==='fq'){const l=$('#pl');if(l)l.innerHTML=prodChips()}
   const m=el.dataset.b.match(/^scan\.items\.(\d+)\.name$/);if(m){const box=$('#ac'+m[1]);if(box){const L=foodFind(el.value,6);S.acRes[m[1]]=L;box.innerHTML=L.map((x,j)=>resBtn(x,'acPick',m[1],j)).join('')}}}});
-document.addEventListener('change',e=>{const el=e.target;const ff=el.dataset&&el.dataset.f;if(ff==='imp'){importData(el.files&&el.files[0]);el.value=''}else if(ff==='photo'){photo(el.files&&el.files[0]);el.value=''}else if(ff==='bcph'){bcPhoto(el.files&&el.files[0]);el.value=''}else if(el.tagName==='SELECT'&&el.dataset.b){setPath(el.dataset.b,el.value);render(true)}});
+document.addEventListener('change',e=>{const el=e.target;const ff=el.dataset&&el.dataset.f;if(ff==='imp'){importData(el.files&&el.files[0]);el.value=''}else if(ff==='photo'){photo(el.files&&el.files[0]);el.value=''}else if(ff==='bcph'){bcPhoto(el.files&&el.files[0]);el.value=''}else if(ff==='vid'){addVideo(el.dataset.i,el.files&&el.files[0]);el.value=''}else if(el.tagName==='SELECT'&&el.dataset.b){setPath(el.dataset.b,el.value);render(true)}});
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset){const b=e.target.dataset.b;if(b==='newEx'){e.preventDefault();ACT.addEx()}else if(b==='ft'){e.preventDefault();ftGo()}else if(b==='sheet.code'){e.preventDefault();ACT.bcGo()}}});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(S.base!==today()){S.base=today();S.day=today()}tick(false);if(S.active)wake();render()}});
 
