@@ -1,0 +1,399 @@
+'use strict';
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad=n=>String(n).padStart(2,'0');
+const dstr=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const today=()=>dstr(new Date());
+const pdate=s=>{const [y,m,d]=String(s).split('-').map(Number);return new Date(y,(m||1)-1,d||1)};
+const addDays=(s,n)=>{const d=pdate(s);d.setDate(d.getDate()+n);return dstr(d)};
+const dayDiff=(a,b)=>Math.round((pdate(b)-pdate(a))/864e5);
+const num=v=>{const n=parseFloat(String(v??'').replace(',','.'));return Number.isFinite(n)?n:0};
+const r1=n=>Math.round(n*10)/10;
+const clone=o=>JSON.parse(JSON.stringify(o??null));
+const key=s=>String(s||'').trim().toLowerCase().replace(/\s+/g,' ');
+const MON=['січ','лют','бер','квіт','трав','черв','лип','серп','вер','жовт','лист','груд'];
+const WD=['Пн','Вт','Ср','Чт','Пт','Сб','Нд'];
+const fdate=s=>{const [y,m,d]=String(s).split('-').map(Number);return d+' '+MON[(m||1)-1]};
+const fdt=ts=>fdate(dstr(new Date(ts)));
+const ftime=ts=>{const d=new Date(ts);return pad(d.getHours())+':'+pad(d.getMinutes())};
+const wdOf=s=>(pdate(s).getDay()+6)%7+1;
+const MOOD=['','Погано','Так собі','Норм','Добре','Вогонь'];
+const PARTS=['Плече','Лікоть','Кисть','Шия','Спина','Поперек','Коліно','Стегно','Інше'];
+const LBL={kcal:'Ккал',p:'Білки',f:'Жири',c:'Вугл.'};
+const MEALS=[['breakfast','Сніданок'],['lunch','Обід'],['dinner','Вечеря'],['snack','Перекус']];
+const KINDS=[['daily','Щодня'],['month','Числа місяця'],['week','Дні тижня'],['every','Кожні N днів'],['dates','Окремі дати']];
+const DEF={restSet:60,restEx:120,sets:4,goals:{kcal:2500,p:200,f:85,c:240}};
+const merge=v=>({...DEF,...(v||{}),goals:{...DEF.goals,...((v&&v.goals)||{})}});
+const COLS=['plans','workouts','food','meds','medlog'];
+const SORT={plans:(a,b)=>(b.t||0)-(a.t||0),workouts:(a,b)=>(b.start||0)-(a.start||0),food:(a,b)=>(b.t||0)-(a.t||0),meds:(a,b)=>(a.t||0)-(b.t||0),medlog:(a,b)=>(b.t||0)-(a.t||0)};
+
+const LS={get(k,d){try{const v=localStorage.getItem('forma:'+k);return v?JSON.parse(v):d}catch(e){return d}},
+ set(k,v){try{v==null?localStorage.removeItem('forma:'+k):localStorage.setItem('forma:'+k,JSON.stringify(v));return true}catch(e){toast('Пам’ять телефону переповнена. Зроби копію даних.');return false}}};
+const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const autoMeal=()=>{const h=new Date().getHours();return h<11?'breakfast':h<16?'lunch':h<21?'dinner':'snack'};
+
+const S={base:today(),tab:LS.get('tab','food'),settings:merge(LS.get('settings',null)),active:LS.get('active',null),rest:null,day:today(),imp:'',draft:null,scan:null,fq:'',meal:autoMeal(),statEx:'',sheet:null,open:{},confirm:'',newEx:'',iw:undefined,ir:undefined,finished:false,histN:15,md:null,impMsg:''};
+for(const n of COLS)S[n]=LS.get(n,[]).sort(SORT[n]);
+let dirty=0,ac=null,tt=null;
+
+function toast(m){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>{t.hidden=true},2800)}
+function put(n,id,obj){obj=clone(obj);delete obj.id;const arr=S[n].filter(x=>x.id!==id);arr.push({...obj,id});arr.sort(SORT[n]);S[n]=arr;LS.set(n,arr)}
+function del(n,id){S[n]=S[n].filter(x=>x.id!==id);LS.set(n,S[n])}
+function saveActive(){LS.set('active',S.active)}
+
+/* ---------- helpers ---------- */
+const target=e=>parseInt(e.sets_n)||S.settings.sets||4;
+const vol=w=>(w.ex||[]).reduce((s,e)=>s+(e.sets||[]).reduce((a,x)=>a+num(x.w)*num(x.r),0),0);
+const fmtSet=s=>(num(s.w)?r1(num(s.w))+' кг × ':'')+num(s.r);
+const left=()=>S.rest?Math.max(0,(S.rest.end-Date.now())/1000):0;
+const fmtT=l=>{const s=Math.ceil(l);return Math.floor(s/60)+':'+pad(s%60)};
+function bestOf(sets){return sets.reduce((b,s)=>num(s.w)>num(b.w)||(num(s.w)===num(b.w)&&num(s.r)>num(b.r))?s:b,sets[0])}
+function lastFor(name){const k=key(name);for(const w of S.workouts){const e=(w.ex||[]).find(x=>key(x.name)===k&&x.sets&&x.sets.length);if(e)return e.sets[e.sets.length-1]}return null}
+function histFor(name){const k=key(name);let last=null,max=null;for(const w of S.workouts){const e=(w.ex||[]).find(x=>key(x.name)===k&&x.sets&&x.sets.length);if(!e)continue;const best=bestOf(e.sets);if(!last)last={...best,t:w.start};if(!max||num(best.w)>num(max.w)||(num(best.w)===num(max.w)&&num(best.r)>num(max.r)))max={...best,t:w.start}}return{last,max}}
+function histBig(name){const h=histFor(name);if(!h.last)return '<p class=hist>Ця вправа в тебе вперше</p>';return `<p class=hist>Минулого разу: <b>${esc(fmtSet(h.last))}</b> · ${esc(fdt(h.last.t))}<br>Рекорд: <b>${esc(fmtSet(h.max))}</b> · ${esc(fdt(h.max.t))}</p>`}
+function histSmall(name){const h=histFor(name);if(!h.last)return '';return `<small class=hist>минулого разу ${esc(fmtSet(h.last))} · рекорд ${esc(fmtSet(h.max))}</small>`}
+function prefill(e){if(e.sets.length){const s=e.sets[e.sets.length-1];return{w:s.w,r:s.r}}const h=lastFor(e.name);return{w:e.weight||(h&&h.w)||'',r:parseInt(e.reps)||(h&&h.r)||''}}
+function nextIdx(){const A=S.active;for(let i=A.cur+1;i<A.ex.length;i++)if(A.ex[i].sets.length<target(A.ex[i]))return i;for(let i=0;i<A.ex.length;i++)if(i!==A.cur&&A.ex[i].sets.length<target(A.ex[i]))return i;return -1}
+function confirmBtn(act,id,label){return S.confirm===act+':'+id?`<button class=danger data-a="${act}" data-i="${esc(id)}">Точно ${label.toLowerCase()}?</button>`:`<button class=ghost data-a=ask data-i="${esc(act+':'+id)}">${label}</button>`}
+function tot(items){return items.reduce((t,x)=>{const k=num(x.g)/100;t.kcal+=num(x.kcal)*k;t.p+=num(x.p)*k;t.f+=num(x.f)*k;t.c+=num(x.c)*k;return t},{kcal:0,p:0,f:0,c:0})}
+function exNames(){const m=new Map();for(const w of S.workouts)for(const e of (w.ex||[]))if(e.sets&&e.sets.length){const k=key(e.name);const o=m.get(k)||{n:e.name,c:0};o.c++;m.set(k,o)}return [...m.values()].sort((a,b)=>b.c-a.c).map(o=>o.n)}
+function series(name){const k=key(name);return S.workouts.slice().reverse().map(w=>{const e=(w.ex||[]).find(x=>key(x.name)===k&&x.sets&&x.sets.length);if(!e)return null;const best=bestOf(e.sets);return{t:w.start,y:num(best.w),best,v:e.sets.reduce((a,s)=>a+num(s.w)*num(s.r),0)}}).filter(Boolean)}
+
+/* ---------- meds schedule ---------- */
+function dueOn(m,d){if(m.off)return false;if(m.start&&d<m.start)return false;if(m.end&&d>m.end)return false;
+ switch(m.kind){case 'daily':return true;
+  case 'month':return (m.days||[]).includes(pdate(d).getDate());
+  case 'week':return (m.wd||[]).includes(wdOf(d));
+  case 'every':{const n=parseInt(m.n)||1;const s=m.start||d;const k=dayDiff(s,d);return k>=0&&k%n===0}
+  case 'dates':return (m.dates||[]).includes(d);
+  default:return false}}
+function slots(d){const out=[];for(const m of S.meds)if(dueOn(m,d))for(const tm of (m.times&&m.times.length?m.times:['']))out.push({m,tm,d,k:m.id+'|'+d+'|'+tm});return out.sort((a,b)=>(a.tm||'99').localeCompare(b.tm||'99')||a.m.name.localeCompare(b.m.name))}
+const logOf=k=>S.medlog.find(l=>l.k===k);
+function schedText(m){const t=m.times&&m.times.length?' о '+m.times.join(', '):'';let s='';
+ switch(m.kind){case 'daily':s='щодня';break;case 'month':s=(m.days||[]).join(', ')+' числа';break;case 'week':s=(m.wd||[]).map(i=>WD[i-1]).join(', ');break;case 'every':s='кожні '+(parseInt(m.n)||1)+' дн. з '+fdate(m.start||today());break;case 'dates':s=(m.dates||[]).map(fdate).join(', ');break}
+ return s+t+(m.end?' · до '+fdate(m.end):'')}
+function parseTimes(t){return [...new Set(String(t||'').split(/[,;\s]+/).map(x=>x.trim().replace('.',':')).filter(Boolean).map(x=>{const m=x.match(/^(\d{1,2})(?::(\d{2}))?$/);if(!m)return null;const h=+m[1],mi=+(m[2]||0);return h<24&&mi<60?pad(h)+':'+pad(mi):null}))].filter(Boolean).sort()}
+
+/* ---------- audio, wake ---------- */
+function unlockAudio(){try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();if(ac.state!=='running')ac.resume()}catch(e){}}
+function beep(f,d){if(!ac)return;try{const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;o.type='square';o.frequency.value=f;g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.25,t+.01);g.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+d+.03)}catch(e){}}
+function wake(){try{const p=navigator.wakeLock&&navigator.wakeLock.request('screen');if(p&&p.catch)p.catch(()=>{})}catch(e){}}
+
+/* ---------- views: train ---------- */
+function vTrain(){
+ if(S.active)return vActive();
+ if(S.draft)return vDraft();
+ const lw=S.workouts[0];
+ return `<section class=hero>
+ <h1>Тренування</h1>
+ <p class=sub>${lw?'Останнє: '+esc(fdt(lw.start))+' · '+esc(lw.name||'без плану'):'Додай план від тренера або почни без плану'}</p>
+ ${S.plans.map(p=>`<article class=plan><h3>${esc(p.name)}</h3><p>${(p.ex||[]).map(e=>esc(e.name)).join(' · ')}</p>
+ <div class=row><button class="btn" data-a=start data-i="${esc(p.id)}">Почати</button><button class=ghost data-a=editPlan data-i="${esc(p.id)}">Змінити</button>${confirmBtn('delPlan',p.id,'Видалити')}</div></article>`).join('')}
+ <div class=row><button class="${S.plans.length?'ghost':'btn big'}" data-a=start>Почати без плану</button></div>
+ </section>
+ <section class=card>
+ <h2>План від тренера</h2>
+ <p class=muted>Встав текст, по рядку на вправу: «Жим лежачи 4×10 60 кг».</p>
+ <textarea data-b=imp rows=6 placeholder="Жим лежачи 4×10 60 кг&#10;Тяга верхнього блоку 4×12 45 кг">${esc(S.imp)}</textarea>
+ <div class=row><button class=btn data-a=parse>Розібрати</button><button class=ghost data-a=newPlan>Скласти вручну</button></div>
+ </section>
+ <section><h2>Історія</h2>${S.workouts.length?S.workouts.slice(0,S.histN).map(wCard).join('')+(S.workouts.length>S.histN?'<button class=link data-a=more15>Показати ще</button>':''):'<p class=muted>Тут з’являться завершені тренування.</p>'}</section>`}
+
+function wCard(w){const open=S.open[w.id];const min=Math.max(1,Math.round(((w.end||w.start)-w.start)/60000));
+ const hurt=[...new Set([...(w.hurt||[]),...(w.pains||[]).map(p=>p.part)])];
+ return `<article class=wc><button class=wh data-a=toggle data-i="${esc(w.id)}" aria-expanded="${open?'true':'false'}"><b>${esc(fdt(w.start))} · ${esc(w.name||'Без плану')}</b><span class=muted>${min} хв · ${Math.round(vol(w))} кг загалом${w.mood?' · настрій: '+MOOD[w.mood]:''}</span>${hurt.length?`<span class=warn>Боліло: ${esc(hurt.join(', '))}</span>`:''}</button>
+ ${open?`<div class=wd>${(w.ex||[]).filter(e=>e.sets&&e.sets.length).map(e=>`<p><b>${esc(e.name)}</b><br><span class=muted>${e.sets.map(s=>esc(fmtSet(s))).join(' · ')}</span></p>`).join('')}${(w.pains||[]).length?`<p class=warn>${w.pains.map(p=>esc(p.part+(p.side?' ('+p.side.toLowerCase()+')':'')+(p.note?': '+p.note:'')+(p.ex?' — на «'+p.ex+'»':''))).join('<br>')}</p>`:''}${w.note?`<p class=muted>${esc(w.note)}</p>`:''}<div class=row>${confirmBtn('delW',w.id,'Видалити')}</div></div>`:''}</article>`}
+
+function vActive(){
+ const A=S.active,e=A.ex[A.cur];
+ let top='';
+ if(S.rest){const r=S.rest;top=`<div class=timer><svg viewBox="0 0 200 200" class=ring aria-hidden=true><circle cx=100 cy=100 r=90 class=trk /><circle cx=100 cy=100 r=90 class=prg id=rp pathLength=100 /></svg><div class=tt><span class=lbl>${r.kind==='ex'?'Відпочинок перед новою вправою':'Відпочинок'}</span><b id=rt>${fmtT(left())}</b><span class=lbl>Далі: ${esc(e?e.name+' · підхід '+(e.sets.length+1):'')}</span></div></div>
+ <div class=row><button class="btn big" data-a=skip>Пропустити відпочинок</button><button class=ghost data-a=plus30>+30 с</button></div>`}
+ if(e){const n=e.sets.length+1,t=target(e),pre=prefill(e);
+  top+=`<div class=now><span class=lbl>Вправа ${A.cur+1} з ${A.ex.length} · підхід ${n} з ${t}${n>t?' (додатковий)':''}</span><h1>${esc(e.name)}</h1>${e.reps||e.weight||e.note?`<p class=muted>План: ${t}×${esc(e.reps||'?')}${e.weight?' · '+esc(e.weight)+' кг':''}${e.note?' · '+esc(e.note):''}</p>`:''}${histBig(e.name)}
+  <div class=inp2><label>Вага, кг<input id=iw inputmode=decimal data-b=iw value="${esc(S.iw??pre.w)}"></label><label>Повтори<input id=ir inputmode=numeric data-b=ir value="${esc(S.ir??pre.r)}"></label></div>
+  ${S.rest?'':'<button class="btn big" data-a=setDone>Підхід виконано</button>'}</div>`}
+ else top+=`<div class=now><h1>Додай першу вправу</h1><p class=muted>Впиши назву внизу.</p></div>`;
+ return `<section>${top}
+ <div class=row><button class=ghost data-a=pain>Щось заболіло</button><button class=ghost data-a=finish>Завершити</button></div>
+ ${A.pains.length?`<p class=warn>Записано: ${A.pains.map(p=>esc(p.part+(p.side?' ('+p.side.toLowerCase()+')':''))).join(', ')}</p>`:''}
+ <h2>Вправи</h2><ol class=exl>${A.ex.map((x,i)=>`<li class="${i===A.cur?'on':''} ${x.sets.length>=target(x)?'done':''}"><button data-a=goEx data-i=${i}><span>${esc(x.name)}${histSmall(x.name)}</span><span class=muted>${x.sets.length}/${target(x)}</span></button>${x.sets.length?`<div class=sets>${x.sets.map((s,j)=>`<button class=chip data-a=delSet data-i=${i} data-j=${j} aria-label="Видалити підхід ${j+1}">${esc(fmtSet(s))} ✕</button>`).join('')}</div>`:''}</li>`).join('')}</ol>
+ <div class=row><input data-b=newEx placeholder="Нова вправа" value="${esc(S.newEx)}" aria-label="Назва нової вправи"><button class=ghost data-a=addEx>Додати</button></div>
+ <p class=muted>Відпочинок ${S.settings.restSet} с між підходами і ${S.settings.restEx} с між вправами. Змінити можна в налаштуваннях.</p></section>`}
+
+function vDraft(){const D=S.draft;
+ return `<section class=card><h2>${D.id?'Змінити план':'Новий план'}</h2>
+ <label>Назва<input data-b=draft.name value="${esc(D.name)}" placeholder="Напр. Груди і трицепс"></label>
+ ${D.ex.map((x,i)=>`<div class=dx><input data-b="draft.ex.${i}.name" value="${esc(x.name)}" placeholder="Назва вправи" aria-label="Вправа ${i+1}"><div class=g3><label>Підходи<input inputmode=numeric data-b="draft.ex.${i}.sets" value="${esc(x.sets)}" placeholder="${S.settings.sets}"></label><label>Повтори<input data-b="draft.ex.${i}.reps" value="${esc(x.reps)}"></label><label>Вага, кг<input inputmode=decimal data-b="draft.ex.${i}.weight" value="${esc(x.weight)}"></label></div><label>Нотатка<input data-b="draft.ex.${i}.note" value="${esc(x.note)}" placeholder="Темп, на кожну руку…"></label><button class=link data-a=dDel data-i=${i}>Прибрати вправу</button></div>`).join('')}
+ <div class=row><button class=ghost data-a=dAdd>+ Вправа</button></div>
+ <div class=row><button class="btn big" data-a=dStart>Почати тренування</button></div>
+ <div class=row><button class=ghost data-a=dSave>Зберегти план</button><button class=ghost data-a=dCancel>Скасувати</button></div></section>`}
+
+/* ---------- views: stats ---------- */
+function vStats(){
+ const ws=S.workouts;
+ if(!ws.length)return `<section class=hero><h1>Графіки</h1><p class=sub>Заверши перше тренування, і тут з’явиться ріст ваги по кожній вправі.</p></section>${vKcalWeek()}`;
+ const names=exNames();
+ if(!names.some(n=>key(n)===key(S.statEx)))S.statEx=names[0]||'';
+ const pts=series(S.statEx),f=pts[0],l=pts[pts.length-1],diff=f&&l?r1(l.y-f.y):0;
+ const d30=ws.filter(w=>w.start>Date.now()-30*864e5).length;
+ const md=ws.filter(w=>w.mood).slice(0,10);const avg=md.length?r1(md.reduce((a,w)=>a+w.mood,0)/md.length):'—';
+ const pw=ws.filter(w=>(w.pains||[]).length||(w.hurt||[]).length);
+ return `<section class=hero><h1>${esc(S.statEx||'Вправи')}${l?': '+r1(l.y)+' кг':''}</h1>
+ <p class=sub>${pts.length>1?`${diff>=0?'+':''}${diff} кг з ${esc(fdt(f.t))} · ${pts.length} тренувань`:'Потрібно хоча б два тренування з цією вправою, щоб побачити ріст'}</p>
+ ${names.length?`<label style="color:#2a1a00">Вправа<select data-b=statEx>${names.map(n=>`<option ${key(n)===key(S.statEx)?'selected':''}>${esc(n)}</option>`).join('')}</select></label>`:''}
+ <svg id=ch class=chart role=img aria-label="Графік робочої ваги"></svg>
+ <p class=muted>Точка — найбільша вага за тренування.</p></section>
+ <section class=kpis><div><b>${d30}</b><span>тренувань за 30 днів</span></div><div><b>${avg}</b><span>середній настрій з 5</span></div><div><b>${pw.length}</b><span>тренувань, де боліло</span></div></section>
+ ${pts.length?`<section><h2>${esc(S.statEx)} по днях</h2><table><thead><tr><th>Дата</th><th>Кращий підхід</th><th>Обсяг</th></tr></thead><tbody>${pts.slice().reverse().slice(0,10).map(p=>`<tr><td>${esc(fdt(p.t))}</td><td>${esc(fmtSet(p.best))}</td><td>${Math.round(p.v)} кг</td></tr>`).join('')}</tbody></table></section>`:''}
+ ${vKcalWeek()}
+ <section><h2>Коли боліло</h2>${pw.length?pw.slice(0,12).map(w=>{const parts=[...new Set([...(w.hurt||[]),...(w.pains||[]).map(p=>p.part)])];const exs=[...new Set((w.pains||[]).map(p=>p.ex).filter(Boolean))];return `<p><b>${esc(fdt(w.start))}</b> · ${esc(parts.join(', '))}${exs.length?`<br><span class=muted>на вправах: ${esc(exs.join(', '))}</span>`:''}</p>`}).join(''):'<p class=muted>Жодного разу. Так тримати.</p>'}</section>`}
+
+function vKcalWeek(){const G=S.settings.goals;const rows=[];for(let i=6;i>=0;i--){const d=addDays(today(),-i);const T=tot(S.food.filter(f=>f.date===d));rows.push({d,T})}
+ if(!rows.some(r=>r.T.kcal))return '';
+ return `<section><h2>КБЖУ за тиждень</h2><table><thead><tr><th>День</th><th>Ккал</th><th>Б</th><th>Ж</th><th>В</th></tr></thead><tbody>${rows.reverse().map(r=>`<tr><td>${esc(fdate(r.d))}</td><td>${Math.round(r.T.kcal)}<span class=muted> / ${G.kcal}</span></td><td>${Math.round(r.T.p)}</td><td>${Math.round(r.T.f)}</td><td>${Math.round(r.T.c)}</td></tr>`).join('')}</tbody></table></section>`}
+
+function drawChart(){const svg=$('#ch');if(!svg)return;const pts=series(S.statEx);const W=svg.clientWidth||320,H=220,L=40,R=18,T=18,B=28;svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
+ if(!pts.length){svg.innerHTML='';return}
+ const ys=pts.map(p=>p.y);let lo=Math.min(...ys),hi=Math.max(...ys);if(hi===lo){lo-=5;hi+=5}const pd=(hi-lo)*.15;lo=Math.max(0,lo-pd);hi+=pd;
+ const X=i=>pts.length===1?(L+W-R)/2:L+(W-L-R)*i/(pts.length-1),Y=v=>T+(H-T-B)*(1-(v-lo)/(hi-lo));
+ const grid=[lo,(lo+hi)/2,hi].map(v=>`<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" class=gl /><text x="${L-6}" y="${Y(v)+4}" text-anchor=end class=ax>${Math.round(v)}</text>`).join('');
+ const line=pts.map((p,i)=>X(i)+','+Y(p.y)).join(' ');
+ const dots=pts.map((p,i)=>`<circle cx="${X(i)}" cy="${Y(p.y)}" r="${pts.length>30?2.5:4}" class=dt />`).join('');
+ const idx=pts.length>1?[0,pts.length-1]:[0];
+ const xl=idx.map(i=>`<text x="${X(i)}" y="${H-8}" text-anchor="${pts.length===1?'middle':i===0?'start':'end'}" class=ax>${esc(fdt(pts[i].t))}</text>`).join('');
+ svg.innerHTML=grid+`<polyline points="${line}" class=pl />`+dots+xl}
+
+/* ---------- views: food ---------- */
+function products(){const seen=new Set(),out=[];for(const f of S.food){const k=key(f.name);if(!seen.has(k)){seen.add(k);out.push(f)}}return out}
+function prodChips(){const all=products(),q=key(S.fq),list=(q?all.filter(f=>key(f.name).includes(q)):all).slice(0,q?30:16);return list.map(f=>`<button class=chip data-a=recent data-i="${esc(f.id)}">${esc(f.name)}</button>`).join('')||'<span class=muted>Нічого не знайшов. Додай як новий.</span>'}
+function mealGroups(items){const known=MEALS.map(m=>m[0]);return [...MEALS,['','Інше']].map(([k,l])=>{const it=items.filter(x=>k?x.meal===k:!known.includes(x.meal));if(!it.length)return '';const T=tot(it);return `<h3>${l} <span class=muted>· ${Math.round(T.kcal)} ккал</span></h3>`+it.map(fRow).join('')}).join('')}
+function vFood(){
+ const items=S.food.filter(f=>f.date===S.day),T=tot(items),G=S.settings.goals,isT=S.day===today();
+ const bar=(l,v,g)=>`<div class=mb><span>${l}</span><div class=bt><i style="width:${Math.min(100,g?v/g*100:0)}%"></i></div><span>${Math.round(v)} / ${g} г</span></div>`;
+ const all=products();
+ return `<section class=hero>
+ <div class=dn><button class=ghost data-a=day data-i=-1 aria-label="Попередній день">‹</button><b>${isT?'Сьогодні':esc(fdate(S.day))}</b><button class=ghost data-a=day data-i=1 ${isT?'disabled':''} aria-label="Наступний день">›</button></div>
+ <div class=kc><b>${Math.round(T.kcal)}</b><span>ккал з ${G.kcal} · лишилось ${Math.max(0,Math.round(G.kcal-T.kcal))}</span></div>
+ ${bar('Білки',T.p,G.p)}${bar('Жири',T.f,G.f)}${bar('Вуглеводи',T.c,G.c)}
+ </section>
+ <section class=card><h2>Додати їжу</h2>
+ <div class=chips>${MEALS.map(([k,l])=>`<button class="chip ${S.meal===k?'on':''}" data-a=meal data-i=${k}>${l}</button>`).join('')}</div>
+ ${vScan()}
+ ${all.length?`<input data-b=fq type=search placeholder="Пошук серед твоїх продуктів" value="${esc(S.fq)}" aria-label="Пошук продукту"><div class=chips id=pl>${prodChips()}</div>`:''}
+ <div class=row><button class="${all.length?'ghost':'btn big'}" data-a=manual>+ Новий продукт</button>${items.length||!isT?'':`<button class=ghost data-a=copyY>Як учора</button>`}</div>
+ </section>
+ <section><h2>${isT?'З’їдено сьогодні':'З’їдено '+esc(fdate(S.day))}</h2>${items.length?mealGroups(items):'<p class=muted>Поки нічого.</p>'}</section>`}
+
+function fRow(x){const k=num(x.g)/100;return `<div class=fr><button data-a=fEdit data-i="${esc(x.id)}"><b>${esc(x.name)}</b><span class=muted>${esc(x.g)} г · ${Math.round(num(x.kcal)*k)} ккал · Б ${r1(num(x.p)*k)} · Ж ${r1(num(x.f)*k)} · В ${r1(num(x.c)*k)}</span></button>${confirmBtn('fDel',x.id,'✕')}</div>`}
+
+function vScan(){const sc=S.scan;if(!sc)return '';
+ return `${sc.msg?`<p class=muted>${esc(sc.msg)}</p>`:''}${sc.items.map((x,i)=>`<div class=si><div class=sih><input data-b="scan.items.${i}.name" value="${esc(x.name)}" placeholder="Назва продукту" aria-label="Назва продукту"><button class=link data-a=scDel data-i=${i} aria-label="Прибрати">✕</button></div>
+ <div class=g4>${['kcal','p','f','c'].map(k=>`<label>${LBL[k]}<input inputmode=decimal data-b="scan.items.${i}.${k}" value="${esc(x[k])}"></label>`).join('')}</div>
+ <p class=muted>на 100 г</p>
+ <label class=gr>Скільки з’їв, г<input inputmode=decimal data-b="scan.items.${i}.g" value="${esc(x.g)}" ${x.focus?'data-focus=1':''}></label></div>`).join('')}
+ ${sc.items.length?`<div class=row><button class="btn big" data-a=scAdd>${sc.editId?'Зберегти':'Додати в «'+esc((MEALS.find(m=>m[0]===S.meal)||['',''])[1])+'»'}</button></div><div class=row><button class=ghost data-a=scCancel>Скасувати</button></div>`:''}`}
+
+/* ---------- views: meds ---------- */
+function vMeds(){
+ if(S.md)return vMedEdit();
+ const t=today(),sl=slots(t),done=sl.filter(s=>logOf(s.k)).length;
+ const miss=[];for(let i=7;i>=1;i--){const d=addDays(t,-i);for(const s of slots(d))if(!logOf(s.k))miss.push(s)}
+ const up=[];for(let i=1;i<=31&&up.length<12;i++){const d=addDays(t,i);for(const s of slots(d))if(s.m.kind!=='daily'&&up.length<12)up.push(s)}
+ const hist=new Map();for(const l of S.medlog){if(dayDiff(l.d,t)>14)continue;if(!hist.has(l.d))hist.set(l.d,[]);hist.get(l.d).push(l)}
+ const hd=[...hist.keys()].sort().reverse();
+ const slot=s=>{const l=logOf(s.k);return `<div class="fr ms${l?' ok':''}"><div class=mi><b>${s.tm?esc(s.tm)+' · ':''}${esc(s.m.name)}</b>${s.m.dose?`<span class=muted>${esc(s.m.dose)}</span>`:''}</div>${l?`<span class=tk>✓ ${esc(ftime(l.t))}</span>${confirmBtn('unTake',l.id,'Скасувати')}`:`<button class=btn data-a=take data-i="${esc(s.k)}">Прийняв</button>`}</div>`};
+ return `<section class=hero><h1>Препарати</h1>
+ <p class=sub>${sl.length?`Сьогодні: ${done} з ${sl.length} відмічено`:S.meds.length?'Сьогодні нічого не заплановано':'Внеси свій графік: уколи, таблетки, БАДи'}</p>
+ ${sl.length?`<div class=slots>${sl.map(slot).join('')}</div>`:''}
+ <div class=row><button class=ghost data-a=mdNew>+ Додати в графік</button></div></section>
+ ${miss.length?`<section class=card><h2>Не відмічено</h2><p class=muted>За останні 7 днів. Якщо приймав, відміть — час запишеться теперішній.</p>${miss.slice(-10).reverse().map(s=>`<div class="fr ms"><div class=mi><b>${esc(fdate(s.d))}${s.tm?' · '+esc(s.tm):''} · ${esc(s.m.name)}</b>${s.m.dose?`<span class=muted>${esc(s.m.dose)}</span>`:''}</div><button class=ghost data-a=take data-i="${esc(s.k)}">Прийняв</button></div>`).join('')}</section>`:''}
+ ${up.length?`<section><h2>Найближчі</h2>${up.map(s=>`<div class="fr ms"><div class=mi><b>${esc(fdate(s.d))} · ${WD[wdOf(s.d)-1]}${s.tm?' · '+esc(s.tm):''}</b><span class=muted>${esc(s.m.name)}${s.m.dose?' · '+esc(s.m.dose):''}</span></div></div>`).join('')}</section>`:''}
+ <section><h2>Мій графік</h2>${S.meds.length?S.meds.map(m=>`<div class="fr ms"><button data-a=mdEdit data-i="${esc(m.id)}"><b>${esc(m.name)}${m.off?' <span class=muted>(на паузі)</span>':''}</b><span class=muted>${esc(m.dose?m.dose+' · ':'')}${esc(schedText(m))}</span>${m.note?`<span class=muted>${esc(m.note)}</span>`:''}</button></div>`).join(''):'<p class=muted>Поки порожньо.</p>'}
+ <p class=muted>Нагадування ставиш у додатку «Нагадування» на iPhone. Тут тільки графік і відмітки, що прийняв.</p></section>
+ <section><h2>Історія</h2>${hd.length?hd.map(d=>`<p><b>${esc(fdate(d))}</b><br><span class=muted>${hist.get(d).sort((a,b)=>a.t-b.t).map(l=>esc(l.name+' о '+ftime(l.t)+(dstr(new Date(l.t))!==l.d?' ('+fdt(l.t)+')':''))).join(' · ')}</span></p>`).join(''):'<p class=muted>Тут будуть відмітки за 2 тижні.</p>'}</section>`}
+
+function vMedEdit(){const M=S.md;
+ const kindUI={daily:'',
+  month:`<label>Числа місяця через кому<input data-b=md.daysT inputmode=numeric value="${esc(M.daysT)}" placeholder="5, 10, 15"></label>`,
+  week:`<div class=chips>${WD.map((w,i)=>`<button class="chip ${(M.wd||[]).includes(i+1)?'on':''}" data-a=mdWd data-i=${i+1}>${w}</button>`).join('')}</div>`,
+  every:`<label>Кожні скільки днів<input data-b=md.n inputmode=numeric value="${esc(M.n)}" placeholder="3"></label><p class=muted>Відлік від дати початку.</p>`,
+  dates:`<div class=row><input type=date data-b=md.dIn value="${esc(M.dIn)}" aria-label="Дата"><button class=ghost data-a=mdDateAdd>Додати дату</button></div><div class=chips>${(M.dates||[]).map(d=>`<button class="chip on" data-a=mdDateDel data-i="${d}">${esc(fdate(d))} ✕</button>`).join('')||'<span class=muted>Дат ще немає</span>'}</div>`};
+ return `<section class=card><h2>${M.id?'Змінити':'Додати в графік'}</h2>
+ <label>Назва<input data-b=md.name value="${esc(M.name)}" placeholder="Напр. Вітамін D"></label>
+ <label>Що і скільки, як у призначенні<input data-b=md.dose value="${esc(M.dose)}" placeholder="Напр. 1 таб. після їжі"></label>
+ <h3>Коли</h3>
+ <div class=chips>${KINDS.map(([k,l])=>`<button class="chip ${M.kind===k?'on':''}" data-a=mdKind data-i=${k}>${l}</button>`).join('')}</div>
+ ${kindUI[M.kind]||''}
+ <label>Час через кому, можна порожньо<input data-b=md.timesT value="${esc(M.timesT)}" placeholder="08:00, 20:00"></label>
+ <div class=g2><label>Початок<input type=date data-b=md.start value="${esc(M.start)}"></label><label>Кінець курсу<input type=date data-b=md.end value="${esc(M.end)}"></label></div>
+ <label>Нотатка<input data-b=md.note value="${esc(M.note)}" placeholder="Напр. колоти в плече"></label>
+ ${M.id?`<div class=chips><button class="chip ${M.off?'on':''}" data-a=mdOff>${M.off?'На паузі':'Поставити на паузу'}</button></div>`:''}
+ <div class=row><button class="btn big" data-a=mdSave>Зберегти</button></div>
+ <div class=row><button class=ghost data-a=mdCancel>Скасувати</button>${M.id?confirmBtn('mdDel',M.id,'Видалити'):''}</div></section>`}
+
+/* ---------- views: settings ---------- */
+function vSheet(){const sh=S.sheet,A=S.active;
+ if(sh.k==='pain'){const cur=A&&A.ex[A.cur];return `<h2>Що болить?</h2>${cur?`<p class=muted>Запишу до вправи «${esc(cur.name)}».</p>`:''}
+ <div class=chips>${PARTS.map(p=>`<button class="chip ${sh.part===p?'on':''}" data-a=pPart data-i="${p}">${p}</button>`).join('')}</div>
+ <div class=chips>${['Ліве','Праве','Обидва'].map(p=>`<button class="chip ${sh.side===p?'on':''}" data-a=pSide data-i="${p}">${p}</button>`).join('')}</div>
+ <label>Коментар<input data-b=sheet.note value="${esc(sh.note)}" placeholder="Напр. тягне при підйомі"></label>
+ <div class=row><button class="btn big" data-a=pSave>Записати</button></div><div class=row><button class=ghost data-a=close>Скасувати</button></div>`}
+ if(sh.k==='fin')return `<h2>Як пройшло тренування?</h2><div class=moods>${[1,2,3,4,5].map(m=>`<button class="${sh.mood===m?'on':''}" data-a=mood data-i=${m}><b>${m}</b>${MOOD[m]}</button>`).join('')}</div>
+ <h3>Щось боліло?</h3><div class=chips><button class="chip ${sh.none?'on':''}" data-a=noHurt>Ні, все добре</button>${PARTS.map(p=>`<button class="chip ${sh.hurt.includes(p)?'on':''}" data-a=hurt data-i="${p}">${p}</button>`).join('')}</div>
+ <label>Нотатка<textarea data-b=sheet.note rows=2 placeholder="Як самопочуття, що змінити наступного разу">${esc(sh.note)}</textarea></label>
+ <div class=row><button class="btn big" data-a=finSave>Зберегти тренування</button></div>
+ <div class=row><button class=ghost data-a=close>Продовжити</button>${S.confirm==='discard'?'<button class=danger data-a=discard>Точно скасувати?</button>':'<button class=ghost data-a=ask data-i=discard>Скасувати без збереження</button>'}</div>`;
+ if(sh.k==='set'){const v=sh.v,lb=LS.get('lastBackup',0);return `<h2>Налаштування</h2>
+ <div class=g3><label>Відпочинок між підходами, с<input inputmode=numeric data-b=sheet.v.restSet value="${esc(v.restSet)}"></label><label>Між вправами, с<input inputmode=numeric data-b=sheet.v.restEx value="${esc(v.restEx)}"></label><label>Підходів, якщо не вказано<input inputmode=numeric data-b=sheet.v.sets value="${esc(v.sets)}"></label></div>
+ <h3>Ціль на день</h3><div class=g4>${['kcal','p','f','c'].map(k=>`<label>${LBL[k]}${k==='kcal'?'':', г'}<input inputmode=numeric data-b="sheet.v.goals.${k}" value="${esc(v.goals[k])}"></label>`).join('')}</div>
+ <div class=row><button class="btn big" data-a=setSave>Зберегти</button></div>
+ <h3>Копія даних</h3>
+ <p class=muted>Усе зберігається тільки на цьому телефоні. Раз на тиждень зберігай копію у «Файли» або iCloud. ${lb?'Остання копія: '+esc(fdt(lb))+'.':'Копії ще не було.'}</p>
+ <div class=row><button class=ghost data-a=exp>Зберегти копію</button><label class="ghost file">Відновити з файлу<input type=file accept=".json,application/json" data-f=imp></label></div>
+ ${S.impMsg?`<p class=warn>${esc(S.impMsg)}</p>`:''}
+ <div class=row><button class=ghost data-a=close>Закрити</button></div>`}
+ return ''}
+
+/* ---------- render ---------- */
+function backupNote(){const has=S.food.length+S.workouts.length+S.meds.length;if(!has)return '';const lb=LS.get('lastBackup',0);if(lb&&Date.now()-lb<7*864e5)return '';return `<p class=warn><button class=link data-a=settings style="padding:0">Давно не було копії даних. Зберегти →</button></p>`}
+function render(force){const a=document.activeElement;if(!force&&a&&a.matches&&a.matches('input,textarea,select')){dirty=1;return}dirty=0;draw()}
+function draw(){
+ const pill=S.active&&S.tab!=='train'?`<button class=pill data-a=tab data-i=train>Тренування йде${S.rest?' · <span id=rt2>'+fmtT(left())+'</span>':''}</button>`:'';
+ $('#hd').innerHTML=`<b>Форма</b>${pill}<button class=link data-a=settings>Налаштування</button>`;
+ $('main').innerHTML=backupNote()+(S.tab==='train'?vTrain():S.tab==='stats'?vStats():S.tab==='meds'?vMeds():vFood());
+ document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.i===S.tab));
+ const sh=$('#sheet');sh.hidden=!S.sheet;sh.innerHTML=S.sheet?`<div class=panel role=dialog aria-modal=true>${vSheet()}</div>`:'';
+ const fo=$('[data-focus]');if(fo){fo.focus();fo.removeAttribute('data-focus');if(S.scan)S.scan.items.forEach(x=>delete x.focus)}
+ drawChart();tick(true)}
+let lastBeep=0;
+function tick(silent){if(!S.rest)return;const l=left(),r=S.rest;
+ const a=$('#rt');if(a)a.textContent=fmtT(l);const b=$('#rt2');if(b)b.textContent=fmtT(l);
+ const rp=$('#rp');if(rp)rp.style.strokeDashoffset=String(100-100*l/r.total);
+ if(silent)return;
+ const c=Math.ceil(l);if(l>0&&c<=3&&lastBeep!==c){lastBeep=c;beep(660,.12)}
+ if(l<=0){S.rest=null;lastBeep=0;beep(880,.6);try{navigator.vibrate&&navigator.vibrate([200,100,200])}catch(e){}render(true)}}
+setInterval(()=>tick(false),250);
+if(window.ResizeObserver)new ResizeObserver(()=>drawChart()).observe($('main'));
+document.addEventListener('focusout',()=>setTimeout(()=>{if(!dirty)return;const a=document.activeElement;if(!(a&&a.matches&&a.matches('input,textarea,select')))render(true)},80));
+
+/* ---------- backup ---------- */
+function exportData(){
+ const data={app:'forma-pwa',v:1,at:new Date().toISOString(),settings:S.settings};for(const n of COLS)data[n]=S[n];
+ const name='forma-'+today()+'.json',txt=JSON.stringify(data);
+ const done=()=>{LS.set('lastBackup',Date.now());toast('Копію збережено');render(true)};
+ const dl=()=>{const u=URL.createObjectURL(new Blob([txt],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);done()};
+ try{const file=new File([txt],name,{type:'application/json'});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){navigator.share({files:[file],title:name}).then(done).catch(e=>{if(!e||e.name!=='AbortError')dl()});return}}catch(e){}
+ dl()}
+function importData(file){if(!file)return;const rd=new FileReader();
+ rd.onload=()=>{let d;try{d=JSON.parse(rd.result)}catch(e){S.impMsg='Це не файл копії.';render(true);return}
+  if(!d||typeof d!=='object'||!COLS.some(n=>Array.isArray(d[n]))){S.impMsg='У файлі немає даних цього додатку.';render(true);return}
+  let added=0,upd=0;
+  for(const n of COLS){if(!Array.isArray(d[n]))continue;const m=new Map(S[n].map(x=>[x.id,x]));
+   for(const x of d[n]){if(!x||typeof x!=='object'||!x.id)continue;m.has(x.id)?upd++:added++;m.set(String(x.id),x)}
+   S[n]=[...m.values()].sort(SORT[n]);LS.set(n,S[n])}
+  if(d.settings&&typeof d.settings==='object'){S.settings=merge(d.settings);LS.set('settings',S.settings);if(S.sheet&&S.sheet.k==='set')S.sheet.v=clone(S.settings)}
+  S.impMsg=`Готово: додано ${added}, оновлено ${upd}.`;render(true)};
+ rd.readAsText(file)}
+
+/* ---------- actions ---------- */
+function startRest(kind){const sec=kind==='ex'?num(S.settings.restEx):num(S.settings.restSet);if(sec<=0)return;S.rest={end:Date.now()+sec*1000,total:sec,kind};lastBeep=0}
+function startFrom(p){unlockAudio();S.active={start:Date.now(),name:(p&&p.name)||'',cur:0,ex:((p&&p.ex)||[]).map(x=>({name:x.name,sets_n:parseInt(x.sets)||0,reps:String(x.reps||''),weight:num(x.weight)||'',note:x.note||'',sets:[]})),pains:[]};
+ S.finished=false;S.rest=null;S.iw=S.ir=undefined;S.tab='train';saveActive();wake();render(true);scrollTo(0,0)}
+function cleanPlan(D){return{name:String(D.name||'').trim()||'План '+fdate(today()),ex:D.ex.filter(x=>String(x.name).trim()).map(x=>({name:String(x.name).trim(),sets:parseInt(x.sets)||0,reps:String(x.reps||'').trim(),weight:num(x.weight),note:String(x.note||'').trim()})),t:Date.now()}}
+function localParse(t){return t.split(/\n+/).map(l=>l.trim()).filter(Boolean).map(l=>{let sets='',reps='',weight='';const m=l.match(/(\d+)\s*[xх×*]\s*(\d+(?:\s*[-–]\s*\d+)?)/i);if(m){sets=+m[1];reps=m[2].replace(/\s/g,'')}const w=l.match(/(\d+(?:[.,]\d+)?)\s*кг/i);if(w)weight=num(w[1]);const name=l.replace(m?m[0]:'','').replace(w?w[0]:'','').replace(/^[\d.)\-•*\s]+/,'').replace(/[\s,;:–-]+$/,'').trim();return{name,sets,reps,weight,note:''}}).filter(x=>x.name)}
+function pushScan(item){if(!S.scan||S.scan.editId)S.scan={items:[]};S.scan.msg='';item.focus=1;S.scan.items.push(item);render(true)}
+function mdFrom(m){m=m||{};return{id:m.id||'',name:m.name||'',dose:m.dose||'',kind:m.kind||'daily',daysT:(m.days||[]).join(', '),wd:clone(m.wd||[]),n:m.n||'',dates:clone(m.dates||[]),dIn:'',timesT:(m.times||[]).join(', '),start:m.start||today(),end:m.end||'',note:m.note||'',off:!!m.off,t:m.t||Date.now()}}
+
+const ACT={
+ tab:i=>{S.tab=i;LS.set('tab',i);S.confirm='';render(true);scrollTo(0,0)},
+ settings:()=>{S.impMsg='';S.sheet={k:'set',v:clone(S.settings)};render(true)},
+ close:()=>{S.sheet=null;S.confirm='';render(true)},
+ ask:i=>{S.confirm=i;render(true)},
+ more15:()=>{S.histN+=15;render(true)},
+ toggle:i=>{S.open[i]=!S.open[i];render(true)},
+ start:i=>{startFrom(i?S.plans.find(p=>p.id===i):null)},
+ editPlan:i=>{const p=S.plans.find(x=>x.id===i);if(!p)return;S.draft={id:p.id,name:p.name,ex:clone(p.ex||[]).map(x=>({...x,sets:x.sets||'',weight:x.weight||'',note:x.note||''}))};render(true);scrollTo(0,0)},
+ delPlan:i=>{S.confirm='';del('plans',i);render(true)},
+ delW:i=>{S.confirm='';del('workouts',i);render(true)},
+ newPlan:()=>{S.draft={name:'',ex:[{name:'',sets:'',reps:'',weight:'',note:''}]};render(true);scrollTo(0,0)},
+ parse:()=>{const txt=S.imp.trim();if(!txt){toast('Встав текст плану');return}const ex=localParse(txt).slice(0,30);if(!ex.length){toast('Не знайшов вправ. Склади план вручну.');return}S.draft={name:'',ex};render(true);scrollTo(0,0)},
+ dAdd:()=>{S.draft.ex.push({name:'',sets:'',reps:'',weight:'',note:''});render(true)},
+ dDel:i=>{S.draft.ex.splice(+i,1);render(true)},
+ dCancel:()=>{S.draft=null;render(true)},
+ dSave:()=>{const p=cleanPlan(S.draft);if(!p.ex.length){toast('Додай хоча б одну вправу');return}put('plans',S.draft.id||newId(),p);S.draft=null;S.imp='';toast('План збережено');render(true)},
+ dStart:()=>{const p=cleanPlan(S.draft);if(!p.ex.length){toast('Додай хоча б одну вправу');return}put('plans',S.draft.id||newId(),p);S.draft=null;S.imp='';startFrom(p)},
+ setDone:()=>{const A=S.active,e=A.ex[A.cur];if(!e)return;const pre=prefill(e);const w=num(S.iw??pre.w),r=num(S.ir??pre.r);if(!r){toast('Вкажи кількість повторів');return}
+  e.sets.push({w,r,t:Date.now()});S.iw=S.ir=undefined;
+  if(e.sets.length<target(e))startRest('set');
+  else{const j=nextIdx();if(j<0){saveActive();ACT.finish();return}A.cur=j;startRest('ex')}
+  saveActive();render(true);scrollTo(0,0)},
+ skip:()=>{S.rest=null;render(true)},
+ plus30:()=>{if(S.rest){S.rest.end+=30000;S.rest.total+=30}tick(true)},
+ goEx:i=>{S.active.cur=+i;S.iw=S.ir=undefined;saveActive();render(true);scrollTo(0,0)},
+ delSet:(i,j)=>{S.active.ex[+i].sets.splice(+j,1);saveActive();render(true)},
+ addEx:()=>{const n=S.newEx.trim();if(!n)return;const A=S.active;A.ex.push({name:n,sets_n:0,reps:'',weight:'',note:'',sets:[]});const c=A.ex[A.cur];if(!c||c.sets.length>=target(c))A.cur=A.ex.length-1;S.newEx='';saveActive();render(true)},
+ pain:()=>{S.sheet={k:'pain',part:'',side:'',note:''};render(true)},
+ pPart:i=>{S.sheet.part=i;render(true)},
+ pSide:i=>{S.sheet.side=S.sheet.side===i?'':i;render(true)},
+ pSave:()=>{const sh=S.sheet;if(!sh.part){toast('Обери, що болить');return}const c=S.active.ex[S.active.cur];S.active.pains.push({t:Date.now(),ex:c?c.name:'',part:sh.part,side:sh.side,note:sh.note.trim()});saveActive();S.sheet=null;toast('Записав');render(true)},
+ finish:()=>{S.confirm='';S.sheet={k:'fin',mood:0,hurt:[...new Set(S.active.pains.map(p=>p.part))],none:false,note:''};render(true)},
+ mood:i=>{S.sheet.mood=+i;render(true)},
+ hurt:i=>{const h=S.sheet.hurt;const k=h.indexOf(i);k<0?h.push(i):h.splice(k,1);S.sheet.none=false;render(true)},
+ noHurt:()=>{S.sheet.none=!S.sheet.none;if(S.sheet.none)S.sheet.hurt=[];render(true)},
+ finSave:()=>{const A=S.active,sh=S.sheet;const w={start:A.start,end:Date.now(),date:dstr(new Date(A.start)),name:A.name||'',ex:A.ex.map(x=>({name:x.name,sets:x.sets.map(s=>({w:num(s.w),r:num(s.r)}))})),pains:A.pains,mood:sh.mood||0,hurt:sh.hurt,note:sh.note.trim()};
+  put('workouts',newId(),w);S.finished=true;S.active=null;S.rest=null;S.sheet=null;saveActive();toast('Тренування збережено');render(true);scrollTo(0,0)},
+ discard:()=>{S.finished=true;S.active=null;S.rest=null;S.sheet=null;S.confirm='';saveActive();render(true)},
+ day:i=>{const n=addDays(S.day,+i);if(n<=today())S.day=n;S.scan=null;render(true)},
+ meal:i=>{S.meal=i;render(true)},
+ manual:()=>pushScan({name:'',kcal:'',p:'',f:'',c:'',g:''}),
+ recent:i=>{const f=S.food.find(x=>x.id===i);if(f){S.fq='';pushScan({name:f.name,kcal:f.kcal,p:f.p,f:f.f,c:f.c,g:''})}},
+ copyY:()=>{const y=S.food.filter(f=>f.date===addDays(S.day,-1));if(!y.length){toast('Учора нічого не записано');return}y.forEach((f,i)=>put('food',newId(),{...f,date:S.day,t:Date.now()+i}));toast('Скопіював '+y.length+' позицій. Зайве видали.');render(true)},
+ scDel:i=>{S.scan.items.splice(+i,1);if(!S.scan.items.length)S.scan=null;render(true)},
+ scCancel:()=>{S.scan=null;render(true)},
+ scAdd:()=>{const sc=S.scan;const ok=sc.items.filter(x=>String(x.name).trim()&&num(x.g)>0);
+  if(!ok.length){toast('Впиши назву і скільки грамів з’їв');return}
+  const left=sc.items.filter(x=>!ok.includes(x));
+  for(const x of ok){const old=sc.editId&&S.food.find(f=>f.id===sc.editId);put('food',sc.editId||newId(),{date:old?old.date:S.day,name:String(x.name).trim(),g:r1(num(x.g)),kcal:r1(num(x.kcal)),p:r1(num(x.p)),f:r1(num(x.f)),c:r1(num(x.c)),src:old?old.src||'manual':'manual',t:old?old.t:Date.now(),meal:S.meal})}
+  S.scan=left.length&&!sc.editId?{items:left,msg:'Для цих продуктів ще не вказані назва або грами.'}:null;toast(sc.editId?'Збережено':'Додано');render(true)},
+ fEdit:i=>{const f=S.food.find(x=>x.id===i);if(!f)return;if(MEALS.some(m=>m[0]===f.meal))S.meal=f.meal;S.scan={editId:f.id,items:[{name:f.name,kcal:f.kcal,p:f.p,f:f.f,c:f.c,g:f.g}]};render(true);const c=$('.card');if(c)c.scrollIntoView({block:'start'})},
+ fDel:i=>{S.confirm='';del('food',i);render(true)},
+ take:k=>{const [id,d,tm]=k.split('|');const m=S.meds.find(x=>x.id===id);if(!m||logOf(k))return;put('medlog',newId(),{k,medId:id,name:m.name,dose:m.dose||'',d,tm,t:Date.now()});toast('Записав: '+m.name+' о '+ftime(Date.now()));render(true)},
+ unTake:i=>{S.confirm='';del('medlog',i);render(true)},
+ mdNew:()=>{S.md=mdFrom(null);render(true);scrollTo(0,0)},
+ mdEdit:i=>{const m=S.meds.find(x=>x.id===i);if(m){S.md=mdFrom(m);render(true);scrollTo(0,0)}},
+ mdKind:i=>{S.md.kind=i;render(true)},
+ mdWd:i=>{const a=S.md.wd,n=+i,k=a.indexOf(n);k<0?a.push(n):a.splice(k,1);a.sort();render(true)},
+ mdDateAdd:()=>{const d=S.md.dIn;if(!/^\d{4}-\d\d-\d\d$/.test(d)){toast('Обери дату');return}if(!S.md.dates.includes(d))S.md.dates.push(d);S.md.dates.sort();S.md.dIn='';render(true)},
+ mdDateDel:i=>{S.md.dates=S.md.dates.filter(d=>d!==i);render(true)},
+ mdOff:()=>{S.md.off=!S.md.off;render(true)},
+ mdCancel:()=>{S.md=null;S.confirm='';render(true)},
+ mdDel:i=>{S.confirm='';del('meds',i);S.md=null;toast('Видалено. Історія відміток лишилась.');render(true)},
+ mdSave:()=>{const M=S.md;const name=String(M.name).trim();if(!name){toast('Впиши назву');return}
+  const o={name,dose:String(M.dose).trim(),kind:M.kind,times:parseTimes(M.timesT),start:M.start||today(),end:M.end||'',note:String(M.note).trim(),off:!!M.off,t:M.t};
+  if(String(M.timesT).trim()&&!o.times.length){toast('Час пиши так: 08:00, 20:00');return}
+  if(M.kind==='month'){o.days=[...new Set(String(M.daysT).split(/[^\d]+/).map(Number).filter(n=>n>=1&&n<=31))].sort((a,b)=>a-b);if(!o.days.length){toast('Впиши числа, напр. 5, 10, 15');return}}
+  if(M.kind==='week'){o.wd=M.wd.slice();if(!o.wd.length){toast('Обери дні тижня');return}}
+  if(M.kind==='every'){o.n=Math.max(1,parseInt(M.n)||0);if(!parseInt(M.n)){toast('Впиши, кожні скільки днів');return}}
+  if(M.kind==='dates'){o.dates=M.dates.slice();if(!o.dates.length){toast('Додай хоча б одну дату');return}}
+  if(o.end&&o.end<o.start){toast('Кінець раніше за початок');return}
+  put('meds',M.id||newId(),o);S.md=null;toast('Збережено');render(true)},
+ exp:()=>exportData(),
+ setSave:()=>{const v=S.sheet.v;const n=(x,d)=>Math.max(0,Math.round(num(x)))||d;const s={restSet:n(v.restSet,0),restEx:n(v.restEx,0),sets:n(v.sets,4),goals:{kcal:n(v.goals.kcal,DEF.goals.kcal),p:n(v.goals.p,DEF.goals.p),f:n(v.goals.f,DEF.goals.f),c:n(v.goals.c,DEF.goals.c)}};
+  S.settings=s;LS.set('settings',s);S.sheet=null;toast('Збережено');render(true)}
+};
+
+function setPath(p,v){const k=p.split('.');let o=S;for(let n=0;n<k.length-1;n++){o=o==null?null:o[k[n]];if(o==null)return}o[k[k.length-1]]=v}
+document.addEventListener('click',e=>{const sh=$('#sheet');if(e.target===sh){ACT.close();return}
+ const b=e.target.closest('[data-a]');if(!b||b.disabled)return;unlockAudio();const f=ACT[b.dataset.a];if(f){e.preventDefault();f(b.dataset.i,b.dataset.j,b)}});
+document.addEventListener('input',e=>{const el=e.target;if(el.dataset&&el.dataset.b){setPath(el.dataset.b,el.value);if(el.dataset.b==='fq'){const l=$('#pl');if(l)l.innerHTML=prodChips()}}});
+document.addEventListener('change',e=>{const el=e.target;if(el.dataset&&el.dataset.f==='imp'){importData(el.files&&el.files[0]);el.value=''}else if(el.tagName==='SELECT'&&el.dataset.b){setPath(el.dataset.b,el.value);render(true)}});
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset){const b=e.target.dataset.b;if(b==='newEx'){e.preventDefault();ACT.addEx()}}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(S.base!==today()){S.base=today();S.day=today()}tick(false);if(S.active)wake();render()}});
+
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+draw();
+}
