@@ -35,6 +35,8 @@ const autoMeal=()=>{const h=new Date().getHours();return h<11?'breakfast':h<16?'
 
 const S={base:today(),tab:LS.get('tab','food'),settings:merge(LS.get('settings',null)),active:LS.get('active',null),rest:null,day:today(),imp:'',draft:null,scan:null,fq:'',meal:autoMeal(),statEx:'',sheet:null,open:{},confirm:'',newEx:'',iw:undefined,ir:undefined,finished:false,histN:15,md:null,impMsg:'',ft:'',res:[],acRes:{}};
 for(const n of COLS)S[n]=LS.get(n,[]).sort(SORT[n]);
+if(S.active){const u=LS.get('activeUi',null);if(u&&u.cur===S.active.cur){if(u.rest&&u.rest.end>Date.now())S.rest=u.rest;S.iw=u.iw??undefined;S.ir=u.ir??undefined}
+ if(Date.now()-lastAct(S.active)>12*3600e3)S.stale=true;S.tab='train'}
 try{if(!localStorage.getItem('forma:tpl1')){const r='16/12/10/10',p={name:'Груди, плечі, спина',ex:[['Розводка гантель',r],['Віджимання','макс'],['Жим штанги лежачи',r],['Жим штанги стоячи',r],['Махи в сторону гантель',r],['Махи перед собою штанги',r],['Тяга штанги в нахилі',r],['Тяга гантель в нахилі по одній руці',r]].map(([name,reps])=>({name,sets:4,reps,weight:'',note:''})),t:Date.now()};
  if(!S.plans.some(x=>x.name===p.name))put('plans',newId(),p);localStorage.setItem('forma:tpl1','1')}}catch(e){}
 let dirty=0,ac=null,tt=null;
@@ -42,7 +44,8 @@ let dirty=0,ac=null,tt=null;
 function toast(m){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>{t.hidden=true},2800)}
 function put(n,id,obj){obj=clone(obj);delete obj.id;const arr=S[n].filter(x=>x.id!==id);arr.push({...obj,id});arr.sort(SORT[n]);S[n]=arr;LS.set(n,arr)}
 function del(n,id){S[n]=S[n].filter(x=>x.id!==id);LS.set(n,S[n])}
-function saveActive(){LS.set('active',S.active)}
+function saveActive(){LS.set('active',S.active);LS.set('activeUi',S.active?{rest:S.rest,iw:S.iw,ir:S.ir,cur:S.active.cur}:null)}
+function lastAct(A){let t=A.start||0;for(const e of A.ex||[])for(const s of e.sets||[])t=Math.max(t,s.t||0);for(const p of A.pains||[])t=Math.max(t,p.t||0);return t}
 
 /* ---------- helpers ---------- */
 const target=e=>parseInt(e.sets_n)||S.settings.sets||4;
@@ -145,6 +148,8 @@ async function playVideo(id,name){try{const b=await VDB.get(id);if(!b){toast('В
 
 function vActive(){
  const A=S.active,e=A.ex[A.cur];
+ if(S.stale){const done=A.ex.reduce((n,x)=>n+x.sets.length,0);return `<section class=card><h2>Незакінчене тренування</h2><p>${esc(A.name||'Без плану')} · почав ${esc(fdt(A.start))} · ${done} підх. записано.</p><p class=muted>Минуло більше 12 годин. Продовжити, зберегти як є чи скинути?</p>
+ <div class=row><button class="btn big" data-a=staleGo>Продовжити</button></div><div class=row><button class=ghost data-a=finish>Завершити і зберегти</button>${S.confirm==='discard'?'<button class=danger data-a=discard>Точно скинути?</button>':'<button class=ghost data-a=ask data-i=discard>Скинути</button>'}</div></section>`}
  let top='';
  if(S.rest){const r=S.rest;top=`<div class=timer><svg viewBox="0 0 200 200" class=ring aria-hidden=true><circle cx=100 cy=100 r=90 class=trk /><circle cx=100 cy=100 r=90 class=prg id=rp pathLength=100 /></svg><div class=tt><span class=lbl>${r.kind==='ex'?'Відпочинок перед новою вправою':'Відпочинок'}</span><b id=rt>${fmtT(left())}</b><span class=lbl>Далі: ${esc(e?e.name+' · підхід '+(e.sets.length+1):'')}</span></div></div>
  <div class=row><button class="btn big" data-a=skip>Пропустити відпочинок</button><button class=ghost data-a=plus30>+30 с</button></div>`}
@@ -439,7 +444,7 @@ function tick(silent){if(!S.rest)return;const l=left(),r=S.rest;
  const rp=$('#rp');if(rp)rp.style.strokeDashoffset=String(100-100*l/r.total);
  if(silent)return;
  const c=Math.ceil(l);if(l>0&&c<=3&&lastBeep!==c){lastBeep=c;beep(660,.12)}
- if(l<=0){S.rest=null;lastBeep=0;beep(880,.6);try{navigator.vibrate&&navigator.vibrate([200,100,200])}catch(e){}render(true)}}
+ if(l<=0){S.rest=null;lastBeep=0;if(S.active)saveActive();beep(880,.6);try{navigator.vibrate&&navigator.vibrate([200,100,200])}catch(e){}render(true)}}
 setInterval(()=>tick(false),250);
 if(window.ResizeObserver)new ResizeObserver(()=>drawChart()).observe($('main'));
 document.addEventListener('focusout',()=>setTimeout(()=>{if(!dirty)return;const a=document.activeElement;if(!(a&&a.matches&&a.matches('input,textarea,select')))render(true)},80));
@@ -496,7 +501,8 @@ const ACT={
   if(e.sets.length<target(e))startRest('set');
   else{const j=nextIdx();if(j<0){saveActive();ACT.finish();return}A.cur=j;startRest('ex')}
   saveActive();render(true);scrollTo(0,0)},
- skip:()=>{S.rest=null;render(true)},
+ skip:()=>{S.rest=null;saveActive();render(true)},
+ staleGo:()=>{S.stale=false;S.confirm='';render(true);scrollTo(0,0)},
  plus30:()=>{if(S.rest){S.rest.end+=30000;S.rest.total+=30}tick(true)},
  goEx:i=>{S.active.cur=+i;S.iw=S.ir=undefined;saveActive();render(true);scrollTo(0,0)},
  delSet:(i,j)=>{S.active.ex[+i].sets.splice(+j,1);saveActive();render(true)},
@@ -510,13 +516,13 @@ const ACT={
  hurt:i=>{const h=S.sheet.hurt;const k=h.indexOf(i);k<0?h.push(i):h.splice(k,1);S.sheet.none=false;render(true)},
  noHurt:()=>{S.sheet.none=!S.sheet.none;if(S.sheet.none)S.sheet.hurt=[];render(true)},
  finSave:()=>{const A=S.active,sh=S.sheet;const w={start:A.start,end:Date.now(),date:dstr(new Date(A.start)),name:A.name||'',ex:A.ex.map(x=>({name:x.name,sets:x.sets.map(s=>({w:num(s.w),r:num(s.r)}))})),pains:A.pains,mood:sh.mood||0,hurt:sh.hurt,note:sh.note.trim()};
-  const id=newId();put('workouts',id,w);S.finished=true;S.active=null;S.rest=null;S.sheet={k:'done',id};saveActive();render(true);scrollTo(0,0)},
+  const id=newId();put('workouts',id,w);S.stale=false;S.finished=true;S.active=null;S.rest=null;S.sheet={k:'done',id};saveActive();render(true);scrollTo(0,0)},
  rep:i=>shareReport(i),
  vPlay:(i,j)=>playVideo(i,j),
  anim:i=>{if(!window.FormaAnim)return;S.sheet={k:'anim',id:i};render(true)},
  vDel:i=>{const x=S.draft&&S.draft.ex[+i];if(!x)return;delete x.vid;delete x.vsize;render(true)},
  repCopy:()=>{const t=$('#reptxt');if(t){t.focus();t.select();try{document.execCommand('copy');toast('Скопійовано')}catch(e){}}},
- discard:()=>{S.finished=true;S.active=null;S.rest=null;S.sheet=null;S.confirm='';saveActive();render(true)},
+ discard:()=>{S.stale=false;S.finished=true;S.active=null;S.rest=null;S.sheet=null;S.confirm='';saveActive();render(true)},
  day:i=>{const n=addDays(S.day,+i);if(n<=today())S.day=n;S.scan=null;render(true)},
  meal:i=>{S.meal=i;render(true)},
  manual:()=>pushScan({name:'',kcal:'',p:'',f:'',c:'',g:'',src:'manual'}),
@@ -569,11 +575,12 @@ const ACT={
 function setPath(p,v){const k=p.split('.');let o=S;for(let n=0;n<k.length-1;n++){o=o==null?null:o[k[n]];if(o==null)return}o[k[k.length-1]]=v}
 document.addEventListener('click',e=>{const sh=$('#sheet');if(e.target===sh){ACT.close();return}
  const b=e.target.closest('[data-a]');if(!b||b.disabled)return;unlockAudio();const f=ACT[b.dataset.a];if(f){e.preventDefault();f(b.dataset.i,b.dataset.j,b)}});
-document.addEventListener('input',e=>{const el=e.target;if(el.dataset&&el.dataset.b){setPath(el.dataset.b,el.value);if(el.dataset.b==='fq'){const l=$('#pl');if(l)l.innerHTML=prodChips()}
+document.addEventListener('input',e=>{const el=e.target;if(el.dataset&&el.dataset.b){setPath(el.dataset.b,el.value);if(S.active&&(el.dataset.b==='iw'||el.dataset.b==='ir'))saveActive();if(el.dataset.b==='fq'){const l=$('#pl');if(l)l.innerHTML=prodChips()}
   const m=el.dataset.b.match(/^scan\.items\.(\d+)\.name$/);if(m){const box=$('#ac'+m[1]);if(box){const L=foodFind(el.value,6);S.acRes[m[1]]=L;box.innerHTML=L.map((x,j)=>resBtn(x,'acPick',m[1],j)).join('')}}}});
 document.addEventListener('change',e=>{const el=e.target;const ff=el.dataset&&el.dataset.f;if(ff==='imp'){importData(el.files&&el.files[0]);el.value=''}else if(ff==='photo'){photo(el.files&&el.files[0]);el.value=''}else if(ff==='bcph'){bcPhoto(el.files&&el.files[0]);el.value=''}else if(ff==='vid'){addVideo(el.dataset.i,el.files&&el.files[0]);el.value=''}else if(el.tagName==='SELECT'&&el.dataset.b){setPath(el.dataset.b,el.value);render(true)}});
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset){const b=e.target.dataset.b;if(b==='newEx'){e.preventDefault();ACT.addEx()}else if(b==='ft'){e.preventDefault();ftGo()}else if(b==='sheet.code'){e.preventDefault();ACT.bcGo()}}});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(S.base!==today()){S.base=today();S.day=today()}tick(false);if(S.active)wake();render()}});
+window.addEventListener('pagehide',()=>{if(S.active)saveActive()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&S.active)saveActive();if(!document.hidden){if(S.base!==today()){S.base=today();S.day=today()}tick(false);if(S.active)wake();render()}});
 
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(()=>{});
