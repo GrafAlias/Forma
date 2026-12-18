@@ -121,10 +121,53 @@ function shareReport(id){const w=S.workouts.find(x=>x.id===id);if(!w)return;cons
   try{navigator.clipboard.writeText(text).then(ok,manual)}catch(e){manual()}};
  if(navigator.share){navigator.share({text}).catch(e=>{if(!e||e.name!=='AbortError')copy()});return}
  copy()}
+/* ---------- report as a picture of the card ---------- */
+function cardPNG(w){const c=document.createElement('canvas'),x=c.getContext&&c.getContext('2d');if(!x)return null;
+ const SC=3,W=380,P=20,IW=W-2*P,FF='Manrope, system-ui, -apple-system, sans-serif',F=(wt,sz)=>`${wt} ${sz}px ${FF}`;
+ const INK='#f5f2ed',MU='#a39d95',BAD='#ff6b5b',AC='#F39200';
+ const wrapTok=(toks,sep,font)=>{x.font=font;const L=[];let cur='';for(const t of toks){const n=cur?cur+sep+t:t;if(cur&&x.measureText(n).width>IW){L.push(cur);cur=t}else cur=n}if(cur)L.push(cur);return L};
+ const words=(s,font)=>wrapTok(String(s).split(/\s+/).filter(Boolean),' ',font);
+ const min=Math.max(1,Math.round(((w.end||w.start)-w.start)/60000)),B=[];
+ const add=(lines,font,color,lh,gap)=>B.push({lines,font,color,lh,gap});
+ add(words(fdt(w.start)+' · '+(w.name||'Без плану'),F(800,19)),F(800,19),INK,25,0);
+ add(words(min+' хв · '+Math.round(vol(w)).toLocaleString('uk-UA')+' кг загалом'+(w.mood?' · настрій: '+MOOD[w.mood]:''),F(400,14)),F(400,14),MU,20,2);
+ let first=true;for(const e of (w.ex||[]).filter(e=>e.sets&&e.sets.length)){add(words(e.name,F(800,16.5)),F(800,16.5),INK,22,first?16:10);first=false;add(wrapTok(e.sets.map(fmtSet),' · ',F(400,14.5)),F(400,14.5),MU,19,1)}
+ const hurt=[...new Set([...(w.hurt||[]),...(w.pains||[]).map(p=>p.part)])];
+ if(hurt.length)add(words('Боліло: '+hurt.join(', '),F(600,14)),F(600,14),BAD,20,14);
+ if(w.note)add(words(w.note,F(400,14)),F(400,14),MU,20,10);
+ let H=P;for(const b of B)H+=b.gap+b.lines.length*b.lh;H+=16+16+P;
+ c.width=W*SC;c.height=Math.ceil(H*SC);x.scale(SC,SC);
+ const r=18;x.beginPath();x.moveTo(r,0);x.lineTo(W-r,0);x.quadraticCurveTo(W,0,W,r);x.lineTo(W,H-r);x.quadraticCurveTo(W,H,W-r,H);x.lineTo(r,H);x.quadraticCurveTo(0,H,0,H-r);x.lineTo(0,r);x.quadraticCurveTo(0,0,r,0);x.closePath();
+ x.fillStyle='#1a1a1a';x.fill();x.strokeStyle='#2e2e2e';x.lineWidth=1;x.stroke();
+ x.textBaseline='alphabetic';let y=P;for(const b of B){y+=b.gap;x.font=b.font;x.fillStyle=b.color;for(const l of b.lines){y+=b.lh;x.fillText(l,P,y-5)}}
+ y+=16;x.font=F(400,12);x.fillStyle=MU;x.fillText(ftime(w.start)+'–'+ftime(w.end||w.start),P,y+12);
+ x.font=F(800,12);x.fillStyle=AC;x.textAlign='right';x.fillText('Форма',W-P,y+12);x.textAlign='left';
+ try{return c.toDataURL('image/png')}catch(e){return null}}
+function dataBlob(u){const s=atob(u.split(',')[1]),a=new Uint8Array(s.length);for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i);return new Blob([a],{type:'image/png'})}
+function closeFocus(){const f=$('#focus');if(f)f.remove()}
+function openFocus(id,url){const w=S.workouts.find(x=>x.id===id);if(!w)return;url=url||cardPNG(w);if(!url){shareReport(id);return}closeFocus();
+ const f=document.createElement('div');f.id='focus';f.className='focus';f.innerHTML=`<img src="${url}" alt="Тренування ${esc(fdt(w.start))}"><div class=frow><button class=btn data-a=repImg data-i="${esc(id)}">Надіслати тренеру</button><button class=ghost data-a=rep data-i="${esc(id)}">Текстом</button></div><p class=fhint>Утримуй картинку, щоб зберегти. Торкнись поза нею, щоб закрити.</p>`;
+ document.body.appendChild(f);try{navigator.vibrate&&navigator.vibrate(12)}catch(e){}}
+function shareImg(id){const w=S.workouts.find(x=>x.id===id);if(!w)return;const url=cardPNG(w);if(!url){shareReport(id);return}
+ let file=null;try{file=new File([dataBlob(url)],'trenuvannia-'+dstr(new Date(w.start))+'.png',{type:'image/png'})}catch(e){}
+ const can=file&&navigator.share&&(!navigator.canShare||navigator.canShare({files:[file]}));
+ const fallback=()=>{if($('#focus'))toast('Утримуй картинку, далі «Поділитися» або «Зберегти»');else openFocus(id,url)};
+ if(!can){fallback();return}
+ navigator.share({files:[file]}).then(closeFocus,e=>{if(!e||e.name!=='AbortError')fallback()})}
+let lp=null;
+function lpStart(e){const card=e.target.closest&&e.target.closest('.wc[data-w]');if(!card||e.target.closest('button:not(.wh),a,input'))return;
+ lp={id:card.dataset.w,x:e.clientX,y:e.clientY,fired:false,t:setTimeout(()=>{if(!lp)return;lp.fired=true;card.classList.add('press');setTimeout(()=>card.classList.remove('press'),250);openFocus(lp.id)},450)}}
+function lpEnd(){if(lp&&!lp.fired){clearTimeout(lp.t);lp=null}}
+document.addEventListener('pointerdown',lpStart);
+document.addEventListener('pointermove',e=>{if(lp&&!lp.fired&&Math.hypot(e.clientX-lp.x,e.clientY-lp.y)>10){clearTimeout(lp.t);lp=null}});
+document.addEventListener('pointerup',lpEnd);document.addEventListener('pointercancel',lpEnd);document.addEventListener('scroll',lpEnd,{passive:true});
+document.addEventListener('contextmenu',e=>{if(e.target.closest&&e.target.closest('.wc[data-w]'))e.preventDefault()});
+document.addEventListener('click',e=>{if(lp&&lp.fired){lp=null;e.preventDefault();e.stopPropagation();return}if(e.target.id==='focus'){closeFocus()}},true);
+
 function wCard(w){const open=S.open[w.id];const min=Math.max(1,Math.round(((w.end||w.start)-w.start)/60000));
  const hurt=[...new Set([...(w.hurt||[]),...(w.pains||[]).map(p=>p.part)])];
- return `<article class=wc><button class=wh data-a=toggle data-i="${esc(w.id)}" aria-expanded="${open?'true':'false'}"><b>${esc(fdt(w.start))} · ${esc(w.name||'Без плану')}</b><span class=muted>${min} хв · ${Math.round(vol(w))} кг загалом${w.mood?' · настрій: '+MOOD[w.mood]:''}</span>${hurt.length?`<span class=warn>Боліло: ${esc(hurt.join(', '))}</span>`:''}</button>
- ${open?`<div class=wd>${(w.ex||[]).filter(e=>e.sets&&e.sets.length).map(e=>`<p><b>${esc(e.name)}</b><br><span class=muted>${e.sets.map(s=>esc(fmtSet(s))).join(' · ')}</span></p>`).join('')}${(w.pains||[]).length?`<p class=warn>${w.pains.map(p=>esc(p.part+(p.side?' ('+p.side.toLowerCase()+')':'')+(p.note?': '+p.note:'')+(p.ex?' — на «'+p.ex+'»':''))).join('<br>')}</p>`:''}${w.note?`<p class=muted>${esc(w.note)}</p>`:''}<div class=row><button class=btn data-a=rep data-i="${esc(w.id)}">Звіт тренеру</button>${confirmBtn('delW',w.id,'Видалити')}</div></div>`:''}</article>`}
+ return `<article class=wc data-w="${esc(w.id)}"><button class=wh data-a=toggle data-i="${esc(w.id)}" aria-expanded="${open?'true':'false'}"><b>${esc(fdt(w.start))} · ${esc(w.name||'Без плану')}</b><span class=muted>${min} хв · ${Math.round(vol(w))} кг загалом${w.mood?' · настрій: '+MOOD[w.mood]:''}</span>${hurt.length?`<span class=warn>Боліло: ${esc(hurt.join(', '))}</span>`:''}</button>
+ ${open?`<div class=wd>${(w.ex||[]).filter(e=>e.sets&&e.sets.length).map(e=>`<p><b>${esc(e.name)}</b><br><span class=muted>${e.sets.map(s=>esc(fmtSet(s))).join(' · ')}</span></p>`).join('')}${(w.pains||[]).length?`<p class=warn>${w.pains.map(p=>esc(p.part+(p.side?' ('+p.side.toLowerCase()+')':'')+(p.note?': '+p.note:'')+(p.ex?' — на «'+p.ex+'»':''))).join('<br>')}</p>`:''}${w.note?`<p class=muted>${esc(w.note)}</p>`:''}<div class=row><button class=btn data-a=repImg data-i="${esc(w.id)}">Звіт тренеру</button><button class=ghost data-a=look data-i="${esc(w.id)}">Переглянути</button></div><div class=row><button class=link data-a=rep data-i="${esc(w.id)}">Надіслати текстом</button>${confirmBtn('delW',w.id,'Видалити')}</div></div>`:''}</article>`}
 
 /* ---------- exercise links and videos ---------- */
 function normUrl(u){u=String(u||'').trim();if(!u)return '';if(!/^https?:\/\//i.test(u)){if(/^[\w-]+(\.[\w-]+)+(\/|$)/.test(u))u='https://'+u;else return ''}try{const x=new URL(u);return /^https?:$/.test(x.protocol)?x.href:''}catch(e){return ''}}
@@ -398,8 +441,9 @@ function vSheet(){const sh=S.sheet,A=S.active;
  if(sh.k==='anim')return `<h2>${esc(FormaAnim.title(sh.id))}</h2><p class=muted>${esc(FormaAnim.view(sh.id))} · схема крутиться по колу, підказки міняються</p><div class=anim data-anim="${esc(sh.id)}"></div><div class=row><button class=ghost data-a=close>Закрити</button></div>`;
  if(sh.k==='vid')return `<h2>${esc(sh.name||'Відео')}</h2><video class=vplay src="${esc(sh.src)}" controls playsinline autoplay loop></video><div class=row><button class=ghost data-a=close>Закрити</button></div>`;
  if(sh.k==='done'){const w=S.workouts.find(x=>x.id===sh.id);return `<h2>Тренування збережено</h2>${w?`<p class=muted>${esc(w.name||'Без плану')} · ${Math.round(vol(w))} кг загалом</p>`:''}
- <div class=row><button class="btn big" data-a=rep data-i="${esc(sh.id)}">Надіслати звіт тренеру</button></div>
- <p class=muted>Відкриється меню «Поділитися»: обери Telegram, Viber чи інший месенджер і чат тренера.</p>
+ <div class=row><button class="btn big" data-a=repImg data-i="${esc(sh.id)}">Надіслати звіт тренеру</button></div>
+ <p class=muted>Звіт піде картинкою. Відкриється меню «Поділитися»: обери Telegram, Viber чи інший месенджер і чат тренера.</p>
+ <div class=row><button class=link data-a=rep data-i="${esc(sh.id)}">Надіслати текстом</button></div>
  <div class=row><button class=ghost data-a=close>Закрити</button></div>`}
  if(sh.k==='rep')return `<h2>Звіт</h2><p class=muted>Виділи текст і скопіюй, потім встав у чат тренеру.</p><textarea id=reptxt rows=12 readonly>${esc(sh.text)}</textarea>
  <div class=row><button class=btn data-a=repCopy>Скопіювати</button><button class=ghost data-a=close>Закрити</button></div>`;
@@ -517,7 +561,9 @@ const ACT={
  noHurt:()=>{S.sheet.none=!S.sheet.none;if(S.sheet.none)S.sheet.hurt=[];render(true)},
  finSave:()=>{const A=S.active,sh=S.sheet;const w={start:A.start,end:Date.now(),date:dstr(new Date(A.start)),name:A.name||'',ex:A.ex.map(x=>({name:x.name,sets:x.sets.map(s=>({w:num(s.w),r:num(s.r)}))})),pains:A.pains,mood:sh.mood||0,hurt:sh.hurt,note:sh.note.trim()};
   const id=newId();put('workouts',id,w);S.stale=false;S.finished=true;S.active=null;S.rest=null;S.sheet={k:'done',id};saveActive();render(true);scrollTo(0,0)},
- rep:i=>shareReport(i),
+ rep:i=>{closeFocus();shareReport(i)},
+ repImg:i=>shareImg(i),
+ look:i=>openFocus(i),
  vPlay:(i,j)=>playVideo(i,j),
  anim:i=>{if(!window.FormaAnim)return;S.sheet={k:'anim',id:i};render(true)},
  vDel:i=>{const x=S.draft&&S.draft.ex[+i];if(!x)return;delete x.vid;delete x.vsize;render(true)},
