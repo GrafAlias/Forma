@@ -149,6 +149,10 @@ nav button{font-size:13px}
 .hero .ms .ghost{min-height:40px;padding:6px 10px;font-size:14px}
 input[type=date]{-webkit-appearance:none;appearance:none}
 input[type=search]{-webkit-appearance:none;appearance:none}
+.res{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;background:var(--s2);border:1px solid var(--ln);border-radius:12px;padding:8px 12px;margin-top:6px;min-height:48px}
+.res .muted{font-size:13px}
+.cam{background:#000;border-radius:14px;overflow:hidden;aspect-ratio:4/3;margin:8px 0}
+.cam video{width:100%;height:100%;object-fit:cover;display:block}
 </style>
 </head>
 <body>
@@ -162,6 +166,7 @@ input[type=search]{-webkit-appearance:none;appearance:none}
 </nav>
 <div id="sheet" class="sheet" hidden></div>
 <div id="toast" hidden></div>
+<script src="products.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

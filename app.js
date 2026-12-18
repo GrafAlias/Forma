@@ -33,7 +33,7 @@ const LS={get(k,d){try{const v=localStorage.getItem('forma:'+k);return v?JSON.pa
 const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const autoMeal=()=>{const h=new Date().getHours();return h<11?'breakfast':h<16?'lunch':h<21?'dinner':'snack'};
 
-const S={base:today(),tab:LS.get('tab','food'),settings:merge(LS.get('settings',null)),active:LS.get('active',null),rest:null,day:today(),imp:'',draft:null,scan:null,fq:'',meal:autoMeal(),statEx:'',sheet:null,open:{},confirm:'',newEx:'',iw:undefined,ir:undefined,finished:false,histN:15,md:null,impMsg:''};
+const S={base:today(),tab:LS.get('tab','food'),settings:merge(LS.get('settings',null)),active:LS.get('active',null),rest:null,day:today(),imp:'',draft:null,scan:null,fq:'',meal:autoMeal(),statEx:'',sheet:null,open:{},confirm:'',newEx:'',iw:undefined,ir:undefined,finished:false,histN:15,md:null,impMsg:'',ft:'',res:[],acRes:{}};
 for(const n of COLS)S[n]=LS.get(n,[]).sort(SORT[n]);
 let dirty=0,ac=null,tt=null;
 
@@ -165,14 +165,111 @@ function drawChart(){const svg=$('#ch');if(!svg)return;const pts=series(S.statEx
  const xl=idx.map(i=>`<text x="${X(i)}" y="${H-8}" text-anchor="${pts.length===1?'middle':i===0?'start':'end'}" class=ax>${esc(fdt(pts[i].t))}</text>`).join('');
  svg.innerHTML=grid+`<polyline points="${line}" class=pl />`+dots+xl}
 
+/* ---------- food search, barcode, photo ---------- */
+const SRC={label:'з етикетки',barcode:'за штрих-кодом',off:'Open Food Facts',bguess:'штрих-код, оцінка',estimate:'оцінка по фото',text:'оцінка',base:'з бази',own:'як минулого разу',manual:'вручну'};
+const nrm=s=>key(s).replace(/[’'`ʼ]/g,'').replace(/ё/g,'е');
+function foodFind(q,lim){q=nrm(q);if(q.length<2)return [];const w=q.split(' '),st=w.map(x=>x.length>=4?x.slice(0,-1):x);
+ const rate=n=>{const t=nrm(n);let s=0;w.forEach((x,i)=>{s+=t.includes(x)?2:t.includes(st[i])?1:0});if(!t.includes(st[0]))return -1;
+  return s*10-(t.startsWith(w[0])?0:t.startsWith(st[0])?1:t.split(' ').some(p=>p.startsWith(st[0]))?2:3)};
+ const own=products().map(f=>({name:f.name,kcal:f.kcal,p:f.p,f:f.f,c:f.c,src:'own',bc:f.bc||'',r:rate(f.name)+5})).filter(x=>x.r>=5);
+ const seen=new Set(own.map(x=>nrm(x.name)));
+ const base=(window.FOOD_BASE||[]).filter(r=>!seen.has(nrm(r[0]))).map(r=>({name:r[0],kcal:r[1],p:r[2],f:r[3],c:r[4],src:'base',r:rate(r[0])})).filter(x=>x.r>=0);
+ return own.concat(base).sort((a,b)=>b.r-a.r||a.name.length-b.name.length).slice(0,lim||12).map(x=>{delete x.r;return x})}
+const resBtn=(x,a,i,j)=>`<button class=res data-a=${a} data-i="${i}"${j!=null?' data-j="'+j+'"':''}><b>${esc(x.name)}</b><span class=muted>${Math.round(num(x.kcal))} ккал · Б ${r1(num(x.p))} · Ж ${r1(num(x.f))} · В ${r1(num(x.c))} на 100 г${x.src==='own'?' · твій':''}</span></button>`;
+const keepPrev=()=>(S.scan&&!S.scan.busy&&!S.scan.editId&&S.scan.items)||[];
+function shrink(file,m){return new Promise((res,rej)=>{const url=URL.createObjectURL(file);const img=new Image();img.onload=()=>{const s=Math.min(1,m/Math.max(img.naturalWidth,img.naturalHeight));const c=document.createElement('canvas');c.width=Math.round(img.naturalWidth*s);c.height=Math.round(img.naturalHeight*s);c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);c.toBlob(b=>b?res(b):rej(new Error('img')),'image/jpeg',.85)};img.onerror=()=>{URL.revokeObjectURL(url);rej(new Error('img'))};img.src=url})}
+const b64=blob=>new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(',')[1]);r.onerror=()=>rej(new Error('img'));r.readAsDataURL(blob)});
+
+/* Open Food Facts */
+const offName=P=>{const nm=String(P.product_name_uk||P.product_name||P.product_name_en||'').trim(),b=String(P.brands||'').split(',')[0].trim();return ((nm||'Продукт')+(b&&!key(nm).includes(key(b))?' · '+b:'')).slice(0,80)};
+async function offLookup(code){const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),10000);let r;
+ try{r=await fetch('https://world.openfoodfacts.org/api/v2/product/'+code+'.json?fields=product_name,product_name_uk,product_name_en,brands,nutriments',{signal:ctl.signal})}
+ catch(e){throw new Error(navigator.onLine===false?'offline':'net')}finally{clearTimeout(tm)}
+ if(r.status===404)return null;if(!r.ok)throw new Error('net');
+ const d=await r.json();const P=d&&d.product;if(!P||d.status===0)return null;
+ const n=P.nutriments||{};let kcal=num(n['energy-kcal_100g']);if(!kcal&&n['energy_100g'])kcal=num(n['energy_100g'])/4.184;
+ const p=num(n.proteins_100g),f=num(n.fat_100g),c=num(n.carbohydrates_100g);
+ if(!kcal&&!p&&!f&&!c)return{name:offName(P),kcal:'',p:'',f:'',c:'',empty:1};
+ return{name:offName(P),kcal:r1(kcal),p:r1(p),f:r1(f),c:r1(c)}}
+async function findBarcode(code){code=String(code||'').replace(/\D/g,'');if(code.length<6){toast('Це не схоже на штрих-код');return}
+ const own=S.food.find(f=>f.bc===code);
+ if(own){pushScan({name:own.name,kcal:own.kcal,p:own.p,f:own.f,c:own.c,g:'',src:'own',bc:code});return}
+ const prev=keepPrev();S.scan={busy:'Шукаю штрих-код '+code+'…',items:[]};render(true);
+ let x=null,err='';try{x=await offLookup(code)}catch(e){err=e.message}
+ if(x&&!x.empty)S.scan={items:[...prev,{name:x.name,kcal:x.kcal,p:x.p,f:x.f,c:x.c,g:'',src:'off',bc:code,focus:1}],msg:'Знайшов у Open Food Facts. Перевір цифри і впиши грами.'};
+ else{const tail=' Наступного разу за цим штрих-кодом підставлю сам.';
+  S.scan={items:[...prev,{name:x?x.name:'',kcal:'',p:'',f:'',c:'',g:'',src:'manual',bc:code}],
+  msg:x?'Назву знайшов, а КБЖУ в базі немає. '+(gkey()?'Сфотографуй етикетку з КБЖУ або впиши цифри.':'Впиши цифри з етикетки.')+tail
+   :err==='offline'?'Немає інтернету, не можу перевірити штрих-код '+code+'. Впиши вручну.'+tail
+   :err?'Сервіс штрих-кодів не відповів. Спробуй ще раз або впиши вручну.'
+   :'Штрих-код '+code+' не знайшов. '+(gkey()?'Сфотографуй етикетку з КБЖУ або впиши цифри.':'Впиши цифри з етикетки.')+tail}}
+ render(true)}
+
+/* barcode scanner (ZXing) */
+let zx=null,zxLoad=null,camEl=null;
+function loadZX(){if(window.ZXing)return Promise.resolve();if(zxLoad)return zxLoad;zxLoad=new Promise((res,rej)=>{const s=document.createElement('script');s.src='zxing.min.js';s.onload=()=>res();s.onerror=()=>{zxLoad=null;rej(new Error('zx'))};document.head.appendChild(s)});return zxLoad}
+function mkReader(){const Z=window.ZXing,h=new Map();h.set(Z.DecodeHintType.POSSIBLE_FORMATS,[Z.BarcodeFormat.EAN_13,Z.BarcodeFormat.EAN_8,Z.BarcodeFormat.UPC_A,Z.BarcodeFormat.UPC_E,Z.BarcodeFormat.CODE_128]);h.set(Z.DecodeHintType.TRY_HARDER,true);return new Z.BrowserMultiFormatReader(h,250)}
+function bcMsg(m){if(S.sheet&&S.sheet.k==='bc')S.sheet.msg=m;const e=$('#bcs');if(e)e.textContent=m}
+function bcFound(code){stopCam();S.sheet=null;render(true);findBarcode(code)}
+async function startCam(){const v=$('#bcv');if(!v||v===camEl)return;stopCam();camEl=v;
+ if(!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)){bcMsg('Камера тут недоступна. Сфотографуй штрих-код або впиши цифри.');return}
+ try{await loadZX();if(camEl!==v)return;zx=zx||mkReader();
+  await zx.decodeFromConstraints({video:{facingMode:{ideal:'environment'}}},v,res=>{if(res&&camEl===v&&S.sheet&&S.sheet.k==='bc')bcFound(res.getText())})}
+ catch(e){if(camEl===v)bcMsg(e&&e.name==='NotAllowedError'?'Немає доступу до камери. Дозволь камеру для Safari в Параметрах iPhone або сфотографуй штрих-код.':'Камера не запустилась. Сфотографуй штрих-код або впиши цифри.')}}
+function stopCam(){camEl=null;try{zx&&zx.reset()}catch(e){}}
+async function bcPhoto(file){if(!file)return;bcMsg('Читаю штрих-код з фото…');
+ try{await loadZX();const blob=await shrink(file,1600);const u=URL.createObjectURL(blob);let code='';
+  try{const r=await mkReader().decodeFromImageUrl(u);code=r.getText()}catch(e){}finally{URL.revokeObjectURL(u)}
+  if(!code){bcMsg('Не розгледів штрих-код. Сфотографуй ближче і рівно або впиши цифри.');return}
+  bcFound(code)}
+ catch(e){bcMsg('Не вдалося прочитати фото. Впиши цифри.')}}
+
+/* Gemini */
+const gkey=()=>String(LS.get('gkey','')||'').trim();
+const GM=['gemini-flash-latest','gemini-3.8-flash','gemini-3.5-flash-lite'];
+const PHOTO_PROMPT='На фото — їжа, етикетка продукту або штрих-код. Відповідай тільки JSON: {"items":[{"name":"назва українською, з брендом якщо видно","kcal":0,"p":0,"f":0,"c":0,"source":"label","barcode":"","grams":null}]}. kcal, p (білки), f (жири), c (вуглеводи) — завжди на 100 г продукту. Правила: якщо видно таблицю харчової цінності — візьми цифри з неї, перерахувавши на 100 г, source "label"; якщо на упаковці вказана вага — запиши її в grams. Якщо видно штрих-код, а таблиці немає — запиши всі цифри штрих-коду в barcode, назву й бренд, якщо їх видно, а значення дай за своїми знаннями про такий продукт, source "barcode". Якщо це страва або кілька продуктів (наприклад, сир і авокадо на тарілці) — кожен продукт окремим пунктом з типовими значеннями на 100 г, source "estimate", а в grams — приблизну вагу цього продукту на фото. Якщо їжі немає — порожній items.';
+const TEXT_PROMPT='Людина пише, що з\'їла. Розбери кожен продукт окремо. Відповідай тільки JSON: {"items":[{"name":"назва українською","kcal":0,"p":0,"f":0,"c":0,"grams":150}]} — kcal, p (білки), f (жири), c (вуглеводи) на 100 г, типові значення; якщо вказано жирність чи бренд — врахуй. grams — скільки людина з\'їла; штуки чи ложки переведи в грами приблизно; якщо не вказано — null. Текст: ';
+async function gemini(prompt,blob){const k=gkey();if(!k)throw new Error('nokey');
+ const parts=[{text:prompt}];if(blob)parts.push({inline_data:{mime_type:'image/jpeg',data:await b64(blob)}});
+ const body=JSON.stringify({contents:[{role:'user',parts}],generationConfig:{responseMimeType:'application/json',temperature:0.2}});
+ let last='model';
+ for(const m of GM){const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),60000);let r;
+  try{r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+m+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':k},body,signal:ctl.signal})}
+  catch(e){throw new Error(e&&e.name==='AbortError'?'timeout':navigator.onLine===false?'offline':'net')}finally{clearTimeout(tm)}
+  if(r.ok){let d=null;try{d=await r.json()}catch(e){}
+   const t=(((((d&&d.candidates)||[])[0]||{}).content||{}).parts||[]).map(p=>p.text||'').join('').trim();
+   if(!t){last=d&&d.promptFeedback&&d.promptFeedback.blockReason?'blocked':'empty';continue}
+   try{return JSON.parse(t.replace(/^```(?:json)?\s*/,'').replace(/\s*```$/,''))}catch(e){last='parse';continue}}
+  let msg='';try{msg=JSON.stringify(await r.json())}catch(e){}
+  if(r.status===401||r.status===403||/API_KEY_INVALID|API key not valid|API key expired/i.test(msg))throw new Error('key');
+  last=r.status===429?'limit':r.status>=500?'busy':'model'}
+ throw new Error(last)}
+function gErr(e){const m=e&&e.message;return({nokey:'Встав ключ Gemini в Налаштуваннях.',key:'Ключ Gemini не підходить. Перевір, що скопіював повністю, або створи новий.',limit:'Ліміт Gemini на зараз вичерпано. Спробуй за хвилину або знайди продукт у пошуку.',offline:'Немає інтернету. Знайди продукт у пошуку або введи вручну.',net:'Не вдалося з’єднатися з Gemini. Спробуй ще раз.',timeout:'Gemini довго не відповідає. Спробуй ще раз.',busy:'Gemini зараз перевантажений. Спробуй ще раз.',blocked:'Gemini не став розбирати це фото.',parse:'Не зміг розібрати відповідь. Спробуй ще раз.',empty:'Порожня відповідь. Спробуй ще раз.',model:'Не знайшов робочу модель Gemini. Напиши мені, оновлю додаток.',img:'Не вдалося відкрити фото.'})[m]||'Не вийшло. Спробуй ще раз або введи вручну.'}
+function normItems(a,def){return (Array.isArray(a)?a:[]).slice(0,12).map(x=>({name:String((x&&x.name)||'').slice(0,80),kcal:r1(num(x&&x.kcal)),p:r1(num(x&&x.p)),f:r1(num(x&&x.f)),c:r1(num(x&&x.c)),src:def||(['label','barcode','estimate'].includes(x&&x.source)?x.source:'estimate'),bc:String((x&&x.barcode)||'').replace(/\D/g,'').slice(0,14),guess:Math.round(num(x&&x.grams))||'',g:''})).filter(x=>x.name)}
+async function photo(file){if(!file)return;const prev=keepPrev();S.scan={busy:'Дивлюсь на фото…',items:[]};render(true);
+ try{const blob=await shrink(file,1280);const r=await gemini(PHOTO_PROMPT,blob);const items=normItems(r&&r.items);
+  for(const x of items.filter(x=>x.src==='barcode'&&x.bc)){S.scan.busy='Шукаю штрих-код '+x.bc+'…';render(true);let o=null;try{o=await offLookup(x.bc)}catch(e){}
+   if(o&&!o.empty){Object.assign(x,{kcal:o.kcal,p:o.p,f:o.f,c:o.c,src:'off'});if(o.name!=='Продукт')x.name=o.name}else x.src='bguess'}
+  items.forEach(x=>{x.g=x.guess||''});
+  S.scan={items:[...prev,...items],msg:items.length?(items.some(x=>x.guess)?'Перевір. Грами — оцінка з фото, виправ, якщо інакше.':'Перевір цифри і впиши, скільки грамів з’їв.'):'Не бачу їжі на фото. Спробуй ще раз або знайди в пошуку.'}}
+ catch(e){S.scan={items:prev,msg:gErr(e)}}
+ render(true)}
+async function ftGo(){const t=String(S.ft||'').trim();if(!t){toast('Напиши, що з’їв');return}const prev=keepPrev();S.scan={busy:'Рахую…',items:[]};render(true);
+ try{const r=await gemini(TEXT_PROMPT+JSON.stringify(t));const it=normItems(r&&r.items,'text');it.forEach(x=>{x.g=x.guess||''});
+  S.scan={items:[...prev,...it],msg:it.length?'Перевір і натисни «Додати».':'Не зрозумів, що це за їжа.'};if(it.length)S.ft=''}
+ catch(e){S.scan={items:prev,msg:gErr(e)}}
+ render(true)}
+
 /* ---------- views: food ---------- */
 function products(){const seen=new Set(),out=[];for(const f of S.food){const k=key(f.name);if(!seen.has(k)){seen.add(k);out.push(f)}}return out}
-function prodChips(){const all=products(),q=key(S.fq),list=(q?all.filter(f=>key(f.name).includes(q)):all).slice(0,q?30:16);return list.map(f=>`<button class=chip data-a=recent data-i="${esc(f.id)}">${esc(f.name)}</button>`).join('')||'<span class=muted>Нічого не знайшов. Додай як новий.</span>'}
+function prodChips(){const q=nrm(S.fq);
+ if(q.length<2){const all=products().slice(0,16);return all.length?`<div class=chips>${all.map(f=>`<button class=chip data-a=recent data-i="${esc(f.id)}">${esc(f.name)}</button>`).join('')}</div>`:''}
+ S.res=foodFind(S.fq,15);return S.res.length?S.res.map((x,j)=>resBtn(x,'pick',j)).join(''):'<p class=muted>Не знайшов. Натисни «+ Новий продукт» і впиши вручну.</p>'}
 function mealGroups(items){const known=MEALS.map(m=>m[0]);return [...MEALS,['','Інше']].map(([k,l])=>{const it=items.filter(x=>k?x.meal===k:!known.includes(x.meal));if(!it.length)return '';const T=tot(it);return `<h3>${l} <span class=muted>· ${Math.round(T.kcal)} ккал</span></h3>`+it.map(fRow).join('')}).join('')}
 function vFood(){
  const items=S.food.filter(f=>f.date===S.day),T=tot(items),G=S.settings.goals,isT=S.day===today();
  const bar=(l,v,g)=>`<div class=mb><span>${l}</span><div class=bt><i style="width:${Math.min(100,g?v/g*100:0)}%"></i></div><span>${Math.round(v)} / ${g} г</span></div>`;
- const all=products();
+ const gk=!!gkey();
  return `<section class=hero>
  <div class=dn><button class=ghost data-a=day data-i=-1 aria-label="Попередній день">‹</button><b>${isT?'Сьогодні':esc(fdate(S.day))}</b><button class=ghost data-a=day data-i=1 ${isT?'disabled':''} aria-label="Наступний день">›</button></div>
  <div class=kc><b>${Math.round(T.kcal)}</b><span>ккал з ${G.kcal} · лишилось ${Math.max(0,Math.round(G.kcal-T.kcal))}</span></div>
@@ -180,19 +277,24 @@ function vFood(){
  </section>
  <section class=card><h2>Додати їжу</h2>
  <div class=chips>${MEALS.map(([k,l])=>`<button class="chip ${S.meal===k?'on':''}" data-a=meal data-i=${k}>${l}</button>`).join('')}</div>
+ <input data-b=fq type=search placeholder="Пошук: яйце, гречка, курка…" value="${esc(S.fq)}" aria-label="Пошук продукту" autocomplete=off><div id=pl>${prodChips()}</div>
+ <div class=row><button class=btn data-a=bc>Штрих-код</button>${gk?`<label class="btn file">Фото їжі<input type=file accept="image/*" capture=environment data-f=photo></label>`:''}</div>
+ ${gk?`<div class=row><label class="ghost file">Фото з галереї<input type=file accept="image/*" data-f=photo></label></div><div class=row><input data-b=ft placeholder="Або напиши: 150 г сиру 5%, пів авокадо" value="${esc(S.ft)}" aria-label="Що з’їв"><button class=ghost data-a=ftGo>Розпізнати</button></div>`:`<p class=muted><button class=link data-a=settings style="padding:0;text-align:left">Щоб розпізнавати фото тарілки й етикетки, встав ключ Gemini в Налаштуваннях →</button></p>`}
  ${vScan()}
- ${all.length?`<input data-b=fq type=search placeholder="Пошук серед твоїх продуктів" value="${esc(S.fq)}" aria-label="Пошук продукту"><div class=chips id=pl>${prodChips()}</div>`:''}
- <div class=row><button class="${all.length?'ghost':'btn big'}" data-a=manual>+ Новий продукт</button>${items.length||!isT?'':`<button class=ghost data-a=copyY>Як учора</button>`}</div>
+ <div class=row><button class=ghost data-a=manual>+ Новий продукт</button>${items.length||!isT?'':`<button class=ghost data-a=copyY>Як учора</button>`}</div>
  </section>
  <section><h2>${isT?'З’їдено сьогодні':'З’їдено '+esc(fdate(S.day))}</h2>${items.length?mealGroups(items):'<p class=muted>Поки нічого.</p>'}</section>`}
 
 function fRow(x){const k=num(x.g)/100;return `<div class=fr><button data-a=fEdit data-i="${esc(x.id)}"><b>${esc(x.name)}</b><span class=muted>${esc(x.g)} г · ${Math.round(num(x.kcal)*k)} ккал · Б ${r1(num(x.p)*k)} · Ж ${r1(num(x.f)*k)} · В ${r1(num(x.c)*k)}</span></button>${confirmBtn('fDel',x.id,'✕')}</div>`}
 
 function vScan(){const sc=S.scan;if(!sc)return '';
+ if(sc.busy)return `<div class=si><p class=pulse>${esc(sc.busy)}</p></div>`;
  return `${sc.msg?`<p class=muted>${esc(sc.msg)}</p>`:''}${sc.items.map((x,i)=>`<div class=si><div class=sih><input data-b="scan.items.${i}.name" value="${esc(x.name)}" placeholder="Назва продукту" aria-label="Назва продукту"><button class=link data-a=scDel data-i=${i} aria-label="Прибрати">✕</button></div>
+ <div id=ac${i}></div>
+ ${x.src&&SRC[x.src]?`<span class=tag>${esc(SRC[x.src])}${x.bc?' · '+esc(x.bc):''}</span>`:''}
  <div class=g4>${['kcal','p','f','c'].map(k=>`<label>${LBL[k]}<input inputmode=decimal data-b="scan.items.${i}.${k}" value="${esc(x[k])}"></label>`).join('')}</div>
  <p class=muted>на 100 г</p>
- <label class=gr>Скільки з’їв, г<input inputmode=decimal data-b="scan.items.${i}.g" value="${esc(x.g)}" ${x.focus?'data-focus=1':''}></label></div>`).join('')}
+ <label class=gr>Скільки з’їв, г<input inputmode=decimal data-b="scan.items.${i}.g" value="${esc(x.g)}" placeholder="${x.guess?'на фото ≈ '+esc(x.guess):''}" ${x.focus?'data-focus=1':''}></label></div>`).join('')}
  ${sc.items.length?`<div class=row><button class="btn big" data-a=scAdd>${sc.editId?'Зберегти':'Додати в «'+esc((MEALS.find(m=>m[0]===S.meal)||['',''])[1])+'»'}</button></div><div class=row><button class=ghost data-a=scCancel>Скасувати</button></div>`:''}`}
 
 /* ---------- views: meds ---------- */
@@ -245,10 +347,22 @@ function vSheet(){const sh=S.sheet,A=S.active;
  <label>Нотатка<textarea data-b=sheet.note rows=2 placeholder="Як самопочуття, що змінити наступного разу">${esc(sh.note)}</textarea></label>
  <div class=row><button class="btn big" data-a=finSave>Зберегти тренування</button></div>
  <div class=row><button class=ghost data-a=close>Продовжити</button>${S.confirm==='discard'?'<button class=danger data-a=discard>Точно скасувати?</button>':'<button class=ghost data-a=ask data-i=discard>Скасувати без збереження</button>'}</div>`;
+ if(sh.k==='bc')return `<h2>Штрих-код</h2>
+ <div class=cam><video id=bcv playsinline muted autoplay></video></div>
+ <p class=muted id=bcs>${esc(sh.msg||'Наведи камеру на штрих-код. Перший раз iPhone спитає дозвіл на камеру.')}</p>
+ <div class=row><label class="ghost file">Сфотографувати штрих-код<input type=file accept="image/*" capture=environment data-f=bcph></label></div>
+ <div class=row><input data-b=sheet.code inputmode=numeric placeholder="Або впиши цифри" value="${esc(sh.code)}" aria-label="Цифри штрих-коду"><button class=ghost data-a=bcGo>Знайти</button></div>
+ <div class=row><button class=ghost data-a=close>Закрити</button></div>`;
  if(sh.k==='set'){const v=sh.v,lb=LS.get('lastBackup',0);return `<h2>Налаштування</h2>
  <div class=g3><label>Відпочинок між підходами, с<input inputmode=numeric data-b=sheet.v.restSet value="${esc(v.restSet)}"></label><label>Між вправами, с<input inputmode=numeric data-b=sheet.v.restEx value="${esc(v.restEx)}"></label><label>Підходів, якщо не вказано<input inputmode=numeric data-b=sheet.v.sets value="${esc(v.sets)}"></label></div>
  <h3>Ціль на день</h3><div class=g4>${['kcal','p','f','c'].map(k=>`<label>${LBL[k]}${k==='kcal'?'':', г'}<input inputmode=numeric data-b="sheet.v.goals.${k}" value="${esc(v.goals[k])}"></label>`).join('')}</div>
  <div class=row><button class="btn big" data-a=setSave>Зберегти</button></div>
+ <h3>Розпізнавання фото</h3>
+ <p class=muted>Працює через Google Gemini. Ключ безкоштовний: відкрий aistudio.google.com/apikey, увійди Google-акаунтом, натисни «Create API key», скопіюй ключ і встав сюди.</p>
+ <label>Ключ Gemini<input data-b=sheet.gkey value="${esc(sh.gkey)}" autocomplete=off autocapitalize=off autocorrect=off spellcheck=false placeholder="AIza…"></label>
+ <div class=row><button class=ghost data-a=gTest>Зберегти і перевірити</button>${gkey()?'<button class=ghost data-a=gClr>Прибрати ключ</button>':''}</div>
+ ${sh.gmsg?`<p class=warn>${esc(sh.gmsg)}</p>`:''}
+ <p class=muted>Ключ зберігається тільки на цьому телефоні: його немає ні на GitHub, ні в копії даних. На безкоштовному тарифі Google може використовувати фото й текст, які ти надсилаєш, щоб покращувати свої моделі, і їх можуть переглядати люди. Фотографуй тільки їжу та етикетки.</p>
  <h3>Копія даних</h3>
  <p class=muted>Усе зберігається тільки на цьому телефоні. Раз на тиждень зберігай копію у «Файли» або iCloud. ${lb?'Остання копія: '+esc(fdt(lb))+'.':'Копії ще не було.'}</p>
  <div class=row><button class=ghost data-a=exp>Зберегти копію</button><label class="ghost file">Відновити з файлу<input type=file accept=".json,application/json" data-f=imp></label></div>
@@ -265,6 +379,7 @@ function draw(){
  $('main').innerHTML=backupNote()+(S.tab==='train'?vTrain():S.tab==='stats'?vStats():S.tab==='meds'?vMeds():vFood());
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.i===S.tab));
  const sh=$('#sheet');sh.hidden=!S.sheet;sh.innerHTML=S.sheet?`<div class=panel role=dialog aria-modal=true>${vSheet()}</div>`:'';
+ if(S.sheet&&S.sheet.k==='bc')startCam();else if(camEl)stopCam();
  const fo=$('[data-focus]');if(fo){fo.focus();fo.removeAttribute('data-focus');if(S.scan)S.scan.items.forEach(x=>delete x.focus)}
  drawChart();tick(true)}
 let lastBeep=0;
@@ -304,12 +419,12 @@ function startFrom(p){unlockAudio();S.active={start:Date.now(),name:(p&&p.name)|
  S.finished=false;S.rest=null;S.iw=S.ir=undefined;S.tab='train';saveActive();wake();render(true);scrollTo(0,0)}
 function cleanPlan(D){return{name:String(D.name||'').trim()||'План '+fdate(today()),ex:D.ex.filter(x=>String(x.name).trim()).map(x=>({name:String(x.name).trim(),sets:parseInt(x.sets)||0,reps:String(x.reps||'').trim(),weight:num(x.weight),note:String(x.note||'').trim()})),t:Date.now()}}
 function localParse(t){return t.split(/\n+/).map(l=>l.trim()).filter(Boolean).map(l=>{let sets='',reps='',weight='';const m=l.match(/(\d+)\s*[xх×*]\s*(\d+(?:\s*[-–]\s*\d+)?)/i);if(m){sets=+m[1];reps=m[2].replace(/\s/g,'')}const w=l.match(/(\d+(?:[.,]\d+)?)\s*кг/i);if(w)weight=num(w[1]);const name=l.replace(m?m[0]:'','').replace(w?w[0]:'','').replace(/^[\d.)\-•*\s]+/,'').replace(/[\s,;:–-]+$/,'').trim();return{name,sets,reps,weight,note:''}}).filter(x=>x.name)}
-function pushScan(item){if(!S.scan||S.scan.editId)S.scan={items:[]};S.scan.msg='';item.focus=1;S.scan.items.push(item);render(true)}
+function pushScan(item){if(!S.scan||S.scan.busy||S.scan.editId)S.scan={items:[]};S.scan.msg='';item.focus=1;S.scan.items.push(item);render(true)}
 function mdFrom(m){m=m||{};return{id:m.id||'',name:m.name||'',dose:m.dose||'',kind:m.kind||'daily',daysT:(m.days||[]).join(', '),wd:clone(m.wd||[]),n:m.n||'',dates:clone(m.dates||[]),dIn:'',timesT:(m.times||[]).join(', '),start:m.start||today(),end:m.end||'',note:m.note||'',off:!!m.off,t:m.t||Date.now()}}
 
 const ACT={
  tab:i=>{S.tab=i;LS.set('tab',i);S.confirm='';render(true);scrollTo(0,0)},
- settings:()=>{S.impMsg='';S.sheet={k:'set',v:clone(S.settings)};render(true)},
+ settings:()=>{S.impMsg='';S.sheet={k:'set',v:clone(S.settings),gkey:gkey(),gmsg:''};render(true)},
  close:()=>{S.sheet=null;S.confirm='';render(true)},
  ask:i=>{S.confirm=i;render(true)},
  more15:()=>{S.histN+=15;render(true)},
@@ -348,17 +463,17 @@ const ACT={
  discard:()=>{S.finished=true;S.active=null;S.rest=null;S.sheet=null;S.confirm='';saveActive();render(true)},
  day:i=>{const n=addDays(S.day,+i);if(n<=today())S.day=n;S.scan=null;render(true)},
  meal:i=>{S.meal=i;render(true)},
- manual:()=>pushScan({name:'',kcal:'',p:'',f:'',c:'',g:''}),
- recent:i=>{const f=S.food.find(x=>x.id===i);if(f){S.fq='';pushScan({name:f.name,kcal:f.kcal,p:f.p,f:f.f,c:f.c,g:''})}},
+ manual:()=>pushScan({name:'',kcal:'',p:'',f:'',c:'',g:'',src:'manual'}),
+ recent:i=>{const f=S.food.find(x=>x.id===i);if(f){S.fq='';pushScan({name:f.name,kcal:f.kcal,p:f.p,f:f.f,c:f.c,g:'',src:'own',bc:f.bc||''})}},
  copyY:()=>{const y=S.food.filter(f=>f.date===addDays(S.day,-1));if(!y.length){toast('Учора нічого не записано');return}y.forEach((f,i)=>put('food',newId(),{...f,date:S.day,t:Date.now()+i}));toast('Скопіював '+y.length+' позицій. Зайве видали.');render(true)},
  scDel:i=>{S.scan.items.splice(+i,1);if(!S.scan.items.length)S.scan=null;render(true)},
  scCancel:()=>{S.scan=null;render(true)},
  scAdd:()=>{const sc=S.scan;const ok=sc.items.filter(x=>String(x.name).trim()&&num(x.g)>0);
   if(!ok.length){toast('Впиши назву і скільки грамів з’їв');return}
   const left=sc.items.filter(x=>!ok.includes(x));
-  for(const x of ok){const old=sc.editId&&S.food.find(f=>f.id===sc.editId);put('food',sc.editId||newId(),{date:old?old.date:S.day,name:String(x.name).trim(),g:r1(num(x.g)),kcal:r1(num(x.kcal)),p:r1(num(x.p)),f:r1(num(x.f)),c:r1(num(x.c)),src:old?old.src||'manual':'manual',t:old?old.t:Date.now(),meal:S.meal})}
+  for(const x of ok){const old=sc.editId&&S.food.find(f=>f.id===sc.editId);put('food',sc.editId||newId(),{date:old?old.date:S.day,name:String(x.name).trim(),g:r1(num(x.g)),kcal:r1(num(x.kcal)),p:r1(num(x.p)),f:r1(num(x.f)),c:r1(num(x.c)),src:old?old.src||'manual':(x.src||'manual'),t:old?old.t:Date.now(),meal:S.meal,...((x.bc||(old&&old.bc))?{bc:String(x.bc||old.bc)}:{})})}
   S.scan=left.length&&!sc.editId?{items:left,msg:'Для цих продуктів ще не вказані назва або грами.'}:null;toast(sc.editId?'Збережено':'Додано');render(true)},
- fEdit:i=>{const f=S.food.find(x=>x.id===i);if(!f)return;if(MEALS.some(m=>m[0]===f.meal))S.meal=f.meal;S.scan={editId:f.id,items:[{name:f.name,kcal:f.kcal,p:f.p,f:f.f,c:f.c,g:f.g}]};render(true);const c=$('.card');if(c)c.scrollIntoView({block:'start'})},
+ fEdit:i=>{const f=S.food.find(x=>x.id===i);if(!f)return;if(MEALS.some(m=>m[0]===f.meal))S.meal=f.meal;S.scan={editId:f.id,items:[{name:f.name,kcal:f.kcal,p:f.p,f:f.f,c:f.c,g:f.g,bc:f.bc||''}]};render(true);const c=$('.card');if(c)c.scrollIntoView({block:'start'})},
  fDel:i=>{S.confirm='';del('food',i);render(true)},
  take:k=>{const [id,d,tm]=k.split('|');const m=S.meds.find(x=>x.id===id);if(!m||logOf(k))return;put('medlog',newId(),{k,medId:id,name:m.name,dose:m.dose||'',d,tm,t:Date.now()});toast('Записав: '+m.name+' о '+ftime(Date.now()));render(true)},
  unTake:i=>{S.confirm='';del('medlog',i);render(true)},
@@ -382,15 +497,26 @@ const ACT={
   put('meds',M.id||newId(),o);S.md=null;toast('Збережено');render(true)},
  exp:()=>exportData(),
  setSave:()=>{const v=S.sheet.v;const n=(x,d)=>Math.max(0,Math.round(num(x)))||d;const s={restSet:n(v.restSet,0),restEx:n(v.restEx,0),sets:n(v.sets,4),goals:{kcal:n(v.goals.kcal,DEF.goals.kcal),p:n(v.goals.p,DEF.goals.p),f:n(v.goals.f,DEF.goals.f),c:n(v.goals.c,DEF.goals.c)}};
-  S.settings=s;LS.set('settings',s);S.sheet=null;toast('Збережено');render(true)}
+  if(String(S.sheet.gkey||'').trim()!==gkey())LS.set('gkey',String(S.sheet.gkey||'').trim()||null);
+  S.settings=s;LS.set('settings',s);S.sheet=null;toast('Збережено');render(true)},
+ gTest:async()=>{const sh=S.sheet;const k=String(sh.gkey||'').trim();LS.set('gkey',k||null);if(!k){sh.gmsg='Встав ключ.';render(true);return}
+  sh.gmsg='Перевіряю…';render(true);let m;try{await gemini('Відповідай тільки JSON: {"ok":true}');m='Ключ працює. Можна фотографувати їжу.'}catch(e){m=gErr(e)}
+  if(S.sheet===sh){sh.gmsg=m;render(true)}else toast(m)},
+ gClr:()=>{LS.set('gkey',null);S.sheet.gkey='';S.sheet.gmsg='Ключ прибрав.';render(true)},
+ bc:()=>{S.sheet={k:'bc',msg:'',code:''};render(true)},
+ bcGo:()=>{const c=String((S.sheet&&S.sheet.code)||'').replace(/\D/g,'');if(c.length<6){toast('Впиши цифри під штрих-кодом');return}bcFound(c)},
+ pick:i=>{const x=S.res[+i];if(!x)return;S.fq='';pushScan({name:x.name,kcal:x.kcal,p:x.p,f:x.f,c:x.c,g:'',src:x.src,bc:x.bc||''})},
+ acPick:(i,j)=>{const it=S.scan&&S.scan.items[+i],x=(S.acRes[i]||[])[+j];if(!it||!x)return;Object.assign(it,{name:x.name,kcal:x.kcal,p:x.p,f:x.f,c:x.c,focus:1});if(!S.scan.editId)it.src=x.src;if(x.bc&&!it.bc)it.bc=x.bc;S.acRes={};render(true)},
+ ftGo:()=>ftGo()
 };
 
 function setPath(p,v){const k=p.split('.');let o=S;for(let n=0;n<k.length-1;n++){o=o==null?null:o[k[n]];if(o==null)return}o[k[k.length-1]]=v}
 document.addEventListener('click',e=>{const sh=$('#sheet');if(e.target===sh){ACT.close();return}
  const b=e.target.closest('[data-a]');if(!b||b.disabled)return;unlockAudio();const f=ACT[b.dataset.a];if(f){e.preventDefault();f(b.dataset.i,b.dataset.j,b)}});
-document.addEventListener('input',e=>{const el=e.target;if(el.dataset&&el.dataset.b){setPath(el.dataset.b,el.value);if(el.dataset.b==='fq'){const l=$('#pl');if(l)l.innerHTML=prodChips()}}});
-document.addEventListener('change',e=>{const el=e.target;if(el.dataset&&el.dataset.f==='imp'){importData(el.files&&el.files[0]);el.value=''}else if(el.tagName==='SELECT'&&el.dataset.b){setPath(el.dataset.b,el.value);render(true)}});
-document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset){const b=e.target.dataset.b;if(b==='newEx'){e.preventDefault();ACT.addEx()}}});
+document.addEventListener('input',e=>{const el=e.target;if(el.dataset&&el.dataset.b){setPath(el.dataset.b,el.value);if(el.dataset.b==='fq'){const l=$('#pl');if(l)l.innerHTML=prodChips()}
+  const m=el.dataset.b.match(/^scan\.items\.(\d+)\.name$/);if(m){const box=$('#ac'+m[1]);if(box){const L=foodFind(el.value,6);S.acRes[m[1]]=L;box.innerHTML=L.map((x,j)=>resBtn(x,'acPick',m[1],j)).join('')}}}});
+document.addEventListener('change',e=>{const el=e.target;const ff=el.dataset&&el.dataset.f;if(ff==='imp'){importData(el.files&&el.files[0]);el.value=''}else if(ff==='photo'){photo(el.files&&el.files[0]);el.value=''}else if(ff==='bcph'){bcPhoto(el.files&&el.files[0]);el.value=''}else if(el.tagName==='SELECT'&&el.dataset.b){setPath(el.dataset.b,el.value);render(true)}});
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset){const b=e.target.dataset.b;if(b==='newEx'){e.preventDefault();ACT.addEx()}else if(b==='ft'){e.preventDefault();ftGo()}else if(b==='sheet.code'){e.preventDefault();ACT.bcGo()}}});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(S.base!==today()){S.base=today();S.day=today()}tick(false);if(S.active)wake();render()}});
 
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
