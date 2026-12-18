@@ -100,10 +100,25 @@ function vTrain(){
  </section>
  <section><h2>Історія</h2>${S.workouts.length?S.workouts.slice(0,S.histN).map(wCard).join('')+(S.workouts.length>S.histN?'<button class=link data-a=more15>Показати ще</button>':''):'<p class=muted>Тут з’являться завершені тренування.</p>'}</section>`}
 
+function report(w){const min=Math.max(1,Math.round(((w.end||w.start)-w.start)/60000)),d=dstr(new Date(w.start));
+ const L=[`Тренування ${fdate(d)} (${WD[wdOf(d)-1]}), ${ftime(w.start)}–${ftime(w.end||w.start)} · ${min} хв`,'План: '+(w.name||'без плану'),''];
+ (w.ex||[]).forEach((e,i)=>{const s=e.sets||[];L.push(`${i+1}. ${e.name}: `+(s.length?s.map(fmtSet).join(', ')+` (${s.length} підх.)`:'не робив'))});
+ L.push('','Тоннаж: '+Math.round(vol(w)).toLocaleString('uk-UA')+' кг');
+ if(w.mood)L.push('Самопочуття: '+MOOD[w.mood]+' ('+w.mood+'/5)');
+ const pn=(w.pains||[]).map(p=>p.part+(p.side?' ('+p.side.toLowerCase()+')':'')+(p.note?': '+p.note:'')+(p.ex?' — на «'+p.ex+'»':''));
+ const extra=(w.hurt||[]).filter(h=>!(w.pains||[]).some(p=>p.part===h));
+ if(pn.length||extra.length)L.push('Боліло: '+[...pn,...extra].join('; '));
+ if(w.note)L.push('Нотатка: '+w.note);
+ return L.join('\n')}
+function shareReport(id){const w=S.workouts.find(x=>x.id===id);if(!w)return;const text=report(w);
+ const copy=()=>{const ok=()=>toast('Звіт скопійовано. Встав у чат тренеру.');const manual=()=>{S.sheet={k:'rep',text};render(true)};
+  try{navigator.clipboard.writeText(text).then(ok,manual)}catch(e){manual()}};
+ if(navigator.share){navigator.share({text}).catch(e=>{if(!e||e.name!=='AbortError')copy()});return}
+ copy()}
 function wCard(w){const open=S.open[w.id];const min=Math.max(1,Math.round(((w.end||w.start)-w.start)/60000));
  const hurt=[...new Set([...(w.hurt||[]),...(w.pains||[]).map(p=>p.part)])];
  return `<article class=wc><button class=wh data-a=toggle data-i="${esc(w.id)}" aria-expanded="${open?'true':'false'}"><b>${esc(fdt(w.start))} · ${esc(w.name||'Без плану')}</b><span class=muted>${min} хв · ${Math.round(vol(w))} кг загалом${w.mood?' · настрій: '+MOOD[w.mood]:''}</span>${hurt.length?`<span class=warn>Боліло: ${esc(hurt.join(', '))}</span>`:''}</button>
- ${open?`<div class=wd>${(w.ex||[]).filter(e=>e.sets&&e.sets.length).map(e=>`<p><b>${esc(e.name)}</b><br><span class=muted>${e.sets.map(s=>esc(fmtSet(s))).join(' · ')}</span></p>`).join('')}${(w.pains||[]).length?`<p class=warn>${w.pains.map(p=>esc(p.part+(p.side?' ('+p.side.toLowerCase()+')':'')+(p.note?': '+p.note:'')+(p.ex?' — на «'+p.ex+'»':''))).join('<br>')}</p>`:''}${w.note?`<p class=muted>${esc(w.note)}</p>`:''}<div class=row>${confirmBtn('delW',w.id,'Видалити')}</div></div>`:''}</article>`}
+ ${open?`<div class=wd>${(w.ex||[]).filter(e=>e.sets&&e.sets.length).map(e=>`<p><b>${esc(e.name)}</b><br><span class=muted>${e.sets.map(s=>esc(fmtSet(s))).join(' · ')}</span></p>`).join('')}${(w.pains||[]).length?`<p class=warn>${w.pains.map(p=>esc(p.part+(p.side?' ('+p.side.toLowerCase()+')':'')+(p.note?': '+p.note:'')+(p.ex?' — на «'+p.ex+'»':''))).join('<br>')}</p>`:''}${w.note?`<p class=muted>${esc(w.note)}</p>`:''}<div class=row><button class=btn data-a=rep data-i="${esc(w.id)}">Звіт тренеру</button>${confirmBtn('delW',w.id,'Видалити')}</div></div>`:''}</article>`}
 
 function vActive(){
  const A=S.active,e=A.ex[A.cur];
@@ -347,6 +362,12 @@ function vSheet(){const sh=S.sheet,A=S.active;
  <label>Нотатка<textarea data-b=sheet.note rows=2 placeholder="Як самопочуття, що змінити наступного разу">${esc(sh.note)}</textarea></label>
  <div class=row><button class="btn big" data-a=finSave>Зберегти тренування</button></div>
  <div class=row><button class=ghost data-a=close>Продовжити</button>${S.confirm==='discard'?'<button class=danger data-a=discard>Точно скасувати?</button>':'<button class=ghost data-a=ask data-i=discard>Скасувати без збереження</button>'}</div>`;
+ if(sh.k==='done'){const w=S.workouts.find(x=>x.id===sh.id);return `<h2>Тренування збережено</h2>${w?`<p class=muted>${esc(w.name||'Без плану')} · ${Math.round(vol(w))} кг загалом</p>`:''}
+ <div class=row><button class="btn big" data-a=rep data-i="${esc(sh.id)}">Надіслати звіт тренеру</button></div>
+ <p class=muted>Відкриється меню «Поділитися»: обери Telegram, Viber чи інший месенджер і чат тренера.</p>
+ <div class=row><button class=ghost data-a=close>Закрити</button></div>`}
+ if(sh.k==='rep')return `<h2>Звіт</h2><p class=muted>Виділи текст і скопіюй, потім встав у чат тренеру.</p><textarea id=reptxt rows=12 readonly>${esc(sh.text)}</textarea>
+ <div class=row><button class=btn data-a=repCopy>Скопіювати</button><button class=ghost data-a=close>Закрити</button></div>`;
  if(sh.k==='bc')return `<h2>Штрих-код</h2>
  <div class=cam><video id=bcv playsinline muted autoplay></video></div>
  <p class=muted id=bcs>${esc(sh.msg||'Наведи камеру на штрих-код. Перший раз iPhone спитає дозвіл на камеру.')}</p>
@@ -459,7 +480,9 @@ const ACT={
  hurt:i=>{const h=S.sheet.hurt;const k=h.indexOf(i);k<0?h.push(i):h.splice(k,1);S.sheet.none=false;render(true)},
  noHurt:()=>{S.sheet.none=!S.sheet.none;if(S.sheet.none)S.sheet.hurt=[];render(true)},
  finSave:()=>{const A=S.active,sh=S.sheet;const w={start:A.start,end:Date.now(),date:dstr(new Date(A.start)),name:A.name||'',ex:A.ex.map(x=>({name:x.name,sets:x.sets.map(s=>({w:num(s.w),r:num(s.r)}))})),pains:A.pains,mood:sh.mood||0,hurt:sh.hurt,note:sh.note.trim()};
-  put('workouts',newId(),w);S.finished=true;S.active=null;S.rest=null;S.sheet=null;saveActive();toast('Тренування збережено');render(true);scrollTo(0,0)},
+  const id=newId();put('workouts',id,w);S.finished=true;S.active=null;S.rest=null;S.sheet={k:'done',id};saveActive();render(true);scrollTo(0,0)},
+ rep:i=>shareReport(i),
+ repCopy:()=>{const t=$('#reptxt');if(t){t.focus();t.select();try{document.execCommand('copy');toast('Скопійовано')}catch(e){}}},
  discard:()=>{S.finished=true;S.active=null;S.rest=null;S.sheet=null;S.confirm='';saveActive();render(true)},
  day:i=>{const n=addDays(S.day,+i);if(n<=today())S.day=n;S.scan=null;render(true)},
  meal:i=>{S.meal=i;render(true)},
