@@ -35,6 +35,8 @@ const autoMeal=()=>{const h=new Date().getHours();return h<11?'breakfast':h<16?'
 
 const S={base:today(),tab:LS.get('tab','food'),settings:merge(LS.get('settings',null)),active:LS.get('active',null),rest:null,day:today(),imp:'',draft:null,scan:null,fq:'',meal:autoMeal(),statEx:'',sheet:null,open:{},confirm:'',newEx:'',iw:undefined,ir:undefined,finished:false,histN:15,md:null,impMsg:'',ft:'',res:[],acRes:{}};
 for(const n of COLS)S[n]=LS.get(n,[]).sort(SORT[n]);
+try{if(!localStorage.getItem('forma:tpl1')){const r='16/12/10/10',p={name:'Груди, плечі, спина',ex:[['Розводка гантель',r],['Віджимання','макс'],['Жим штанги лежачи',r],['Жим штанги стоячи',r],['Махи в сторону гантель',r],['Махи перед собою штанги',r],['Тяга штанги в нахилі',r],['Тяга гантель в нахилі по одній руці',r]].map(([name,reps])=>({name,sets:4,reps,weight:'',note:''})),t:Date.now()};
+ if(!S.plans.some(x=>x.name===p.name))put('plans',newId(),p);localStorage.setItem('forma:tpl1','1')}}catch(e){}
 let dirty=0,ac=null,tt=null;
 
 function toast(m){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>{t.hidden=true},2800)}
@@ -53,7 +55,8 @@ function lastFor(name){const k=key(name);for(const w of S.workouts){const e=(w.e
 function histFor(name){const k=key(name);let last=null,max=null;for(const w of S.workouts){const e=(w.ex||[]).find(x=>key(x.name)===k&&x.sets&&x.sets.length);if(!e)continue;const best=bestOf(e.sets);if(!last)last={...best,t:w.start};if(!max||num(best.w)>num(max.w)||(num(best.w)===num(max.w)&&num(best.r)>num(max.r)))max={...best,t:w.start}}return{last,max}}
 function histBig(name){const h=histFor(name);if(!h.last)return '<p class=hist>Ця вправа в тебе вперше</p>';return `<p class=hist>Минулого разу: <b>${esc(fmtSet(h.last))}</b> · ${esc(fdt(h.last.t))}<br>Рекорд: <b>${esc(fmtSet(h.max))}</b> · ${esc(fdt(h.max.t))}</p>`}
 function histSmall(name){const h=histFor(name);if(!h.last)return '';return `<small class=hist>минулого разу ${esc(fmtSet(h.last))} · рекорд ${esc(fmtSet(h.max))}</small>`}
-function prefill(e){if(e.sets.length){const s=e.sets[e.sets.length-1];return{w:s.w,r:s.r}}const h=lastFor(e.name);return{w:e.weight||(h&&h.w)||'',r:parseInt(e.reps)||(h&&h.r)||''}}
+function repList(r){return String(r||'').split(/[\/,;]/).map(x=>parseInt(x)).filter(n=>n>0)}
+function prefill(e){const rl=repList(e.reps);if(e.sets.length){const s=e.sets[e.sets.length-1];return{w:s.w,r:rl.length>1?(rl[e.sets.length]??rl[rl.length-1]):s.r}}const h=lastFor(e.name);return{w:e.weight||(h&&h.w)||'',r:rl[0]||(h&&h.r)||''}}
 function nextIdx(){const A=S.active;for(let i=A.cur+1;i<A.ex.length;i++)if(A.ex[i].sets.length<target(A.ex[i]))return i;for(let i=0;i<A.ex.length;i++)if(i!==A.cur&&A.ex[i].sets.length<target(A.ex[i]))return i;return -1}
 function confirmBtn(act,id,label){return S.confirm===act+':'+id?`<button class=danger data-a="${act}" data-i="${esc(id)}">Точно ${label.toLowerCase()}?</button>`:`<button class=ghost data-a=ask data-i="${esc(act+':'+id)}">${label}</button>`}
 function tot(items){return items.reduce((t,x)=>{const k=num(x.g)/100;t.kcal+=num(x.kcal)*k;t.p+=num(x.p)*k;t.f+=num(x.f)*k;t.c+=num(x.c)*k;return t},{kcal:0,p:0,f:0,c:0})}
@@ -123,7 +126,8 @@ function wCard(w){const open=S.open[w.id];const min=Math.max(1,Math.round(((w.en
 /* ---------- exercise links and videos ---------- */
 function normUrl(u){u=String(u||'').trim();if(!u)return '';if(!/^https?:\/\//i.test(u)){if(/^[\w-]+(\.[\w-]+)+(\/|$)/.test(u))u='https://'+u;else return ''}try{const x=new URL(u);return /^https?:$/.test(x.protocol)?x.href:''}catch(e){return ''}}
 function howTo(e){let url=e.url||'',vid=e.vid||'';if(!url||!vid){const k=key(e.name);for(const p of S.plans)for(const x of (p.ex||[]))if(key(x.name)===k){if(!url&&x.url)url=x.url;if(!vid&&x.vid)vid=x.vid}}return{url,vid}}
-function howBtns(e){const h=howTo(e);if(!h.url&&!h.vid)return '';return `<div class=row>${h.vid?`<button class=ghost data-a=vPlay data-i="${esc(h.vid)}" data-j="${esc(e.name)}">▶ Відео вправи</button>`:''}${h.url?`<a class=ghost href="${esc(h.url)}" target=_blank rel=noopener>Як робити ↗</a>`:''}</div>`}
+const animId=n=>(window.FormaAnim&&FormaAnim.match(n))||'';
+function howBtns(e){const h=howTo(e),aid=animId(e.name);if(!h.url&&!h.vid&&!aid)return '';return `<div class=row>${aid?`<button class=ghost data-a=anim data-i="${aid}">▶ Як робити</button>`:''}${h.vid?`<button class=ghost data-a=vPlay data-i="${esc(h.vid)}" data-j="${esc(e.name)}">▶ Твоє відео</button>`:''}${h.url?`<a class=ghost href="${esc(h.url)}" target=_blank rel=noopener>Посилання ↗</a>`:''}</div>`}
 const VDB={db:null,open(){return this.db||(this.db=new Promise((res,rej)=>{const r=indexedDB.open('forma-video',1);r.onupgradeneeded=()=>r.result.createObjectStore('v');r.onsuccess=()=>res(r.result);r.onerror=()=>{this.db=null;rej(r.error)}}))},
  async tx(mode,fn){const db=await this.open();return new Promise((res,rej)=>{const t=db.transaction('v',mode),q=fn(t.objectStore('v'));t.oncomplete=()=>res(q&&q.result);t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error)})},
  put(k,b){return this.tx('readwrite',s=>s.put(b,k))},get(k){return this.tx('readonly',s=>s.get(k))},del(k){return this.tx('readwrite',s=>s.delete(k))},keys(){return this.tx('readonly',s=>s.getAllKeys())}};
@@ -161,7 +165,8 @@ function vDraft(){const D=S.draft;
  <label>Назва<input data-b=draft.name value="${esc(D.name)}" placeholder="Напр. Груди і трицепс"></label>
  ${D.ex.map((x,i)=>`<div class=dx><input data-b="draft.ex.${i}.name" value="${esc(x.name)}" placeholder="Назва вправи" aria-label="Вправа ${i+1}"><div class=g3><label>Підходи<input inputmode=numeric data-b="draft.ex.${i}.sets" value="${esc(x.sets)}" placeholder="${S.settings.sets}"></label><label>Повтори<input data-b="draft.ex.${i}.reps" value="${esc(x.reps)}"></label><label>Вага, кг<input inputmode=decimal data-b="draft.ex.${i}.weight" value="${esc(x.weight)}"></label></div><label>Нотатка<input data-b="draft.ex.${i}.note" value="${esc(x.note)}" placeholder="Темп, на кожну руку…"></label>
  <label>Посилання на вправу<input type=url inputmode=url autocapitalize=off autocorrect=off data-b="draft.ex.${i}.url" value="${esc(x.url||'')}" placeholder="YouTube, Instagram, TikTok…"></label>
- <div class=row>${x.vbusy?'<span class="muted pulse">Зберігаю відео…</span>':x.vid?`<button class=ghost data-a=vPlay data-i="${esc(x.vid)}" data-j="${esc(x.name)}">▶ Відео${x.vsize?' · '+mb(x.vsize):''}</button><button class=link data-a=vDel data-i=${i}>Прибрати відео</button>`:`<label class="ghost file">+ Відео з телефону<input type=file accept="video/*" data-f=vid data-i=${i}></label>`}</div>
+
+ <div class=row>${animId(x.name)?`<button class=ghost data-a=anim data-i="${animId(x.name)}">▶ Схема</button>`:''}${x.vbusy?'<span class="muted pulse">Зберігаю відео…</span>':x.vid?`<button class=ghost data-a=vPlay data-i="${esc(x.vid)}" data-j="${esc(x.name)}">▶ Відео${x.vsize?' · '+mb(x.vsize):''}</button><button class=link data-a=vDel data-i=${i}>Прибрати відео</button>`:`<label class="ghost file">+ Відео з телефону<input type=file accept="video/*" data-f=vid data-i=${i}></label>`}</div>
  <button class=link data-a=dDel data-i=${i}>Прибрати вправу</button></div>`).join('')}
  <div class=row><button class=ghost data-a=dAdd>+ Вправа</button></div>
  <p class=muted>Відео з Фото чи Файлів зберігається тільки в додатку на цьому телефоні й працює без інтернету. Кілька коротких роликів — нормально, багато довгих займуть місце. У копію даних відео не входять, лише посилання.</p>
@@ -385,6 +390,7 @@ function vSheet(){const sh=S.sheet,A=S.active;
  <label>Нотатка<textarea data-b=sheet.note rows=2 placeholder="Як самопочуття, що змінити наступного разу">${esc(sh.note)}</textarea></label>
  <div class=row><button class="btn big" data-a=finSave>Зберегти тренування</button></div>
  <div class=row><button class=ghost data-a=close>Продовжити</button>${S.confirm==='discard'?'<button class=danger data-a=discard>Точно скасувати?</button>':'<button class=ghost data-a=ask data-i=discard>Скасувати без збереження</button>'}</div>`;
+ if(sh.k==='anim')return `<h2>${esc(FormaAnim.title(sh.id))}</h2><p class=muted>${esc(FormaAnim.view(sh.id))} · схема крутиться по колу, підказки міняються</p><div class=anim data-anim="${esc(sh.id)}"></div><div class=row><button class=ghost data-a=close>Закрити</button></div>`;
  if(sh.k==='vid')return `<h2>${esc(sh.name||'Відео')}</h2><video class=vplay src="${esc(sh.src)}" controls playsinline autoplay loop></video><div class=row><button class=ghost data-a=close>Закрити</button></div>`;
  if(sh.k==='done'){const w=S.workouts.find(x=>x.id===sh.id);return `<h2>Тренування збережено</h2>${w?`<p class=muted>${esc(w.name||'Без плану')} · ${Math.round(vol(w))} кг загалом</p>`:''}
  <div class=row><button class="btn big" data-a=rep data-i="${esc(sh.id)}">Надіслати звіт тренеру</button></div>
@@ -423,7 +429,7 @@ function draw(){
  $('#hd').innerHTML=`<b>Форма</b>${pill}<button class=link data-a=settings>Налаштування</button>`;
  $('main').innerHTML=backupNote()+(S.tab==='train'?vTrain():S.tab==='stats'?vStats():S.tab==='meds'?vMeds():vFood());
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.i===S.tab));
- const sh=$('#sheet');sh.hidden=!S.sheet;const ov=sh.querySelector('video.vplay');if(!(S.sheet&&S.sheet.k==='vid'&&ov&&ov.getAttribute('src')===S.sheet.src))sh.innerHTML=S.sheet?`<div class=panel role=dialog aria-modal=true>${vSheet()}</div>`:'';
+ const sh=$('#sheet');sh.hidden=!S.sheet;const ov=sh.querySelector('video.vplay'),oa=sh.querySelector('[data-anim]');if(!(S.sheet&&((S.sheet.k==='vid'&&ov&&ov.getAttribute('src')===S.sheet.src)||(S.sheet.k==='anim'&&oa&&oa.dataset.anim===S.sheet.id)))){sh.innerHTML=S.sheet?`<div class=panel role=dialog aria-modal=true>${vSheet()}</div>`:'';if(S.sheet&&S.sheet.k==='anim'&&window.FormaAnim)FormaAnim.mount(sh.querySelector('[data-anim]'),S.sheet.id)}
  if(S.sheet&&S.sheet.k==='bc')startCam();else if(camEl)stopCam();
  const fo=$('[data-focus]');if(fo){fo.focus();fo.removeAttribute('data-focus');if(S.scan)S.scan.items.forEach(x=>delete x.focus)}
  drawChart();tick(true)}
@@ -463,7 +469,7 @@ function startRest(kind){const sec=kind==='ex'?num(S.settings.restEx):num(S.sett
 function startFrom(p){unlockAudio();S.active={start:Date.now(),name:(p&&p.name)||'',cur:0,ex:((p&&p.ex)||[]).map(x=>({name:x.name,sets_n:parseInt(x.sets)||0,reps:String(x.reps||''),weight:num(x.weight)||'',note:x.note||'',url:x.url||'',vid:x.vid||'',sets:[]})),pains:[]};
  S.finished=false;S.rest=null;S.iw=S.ir=undefined;S.tab='train';saveActive();wake();render(true);scrollTo(0,0)}
 function cleanPlan(D){return{name:String(D.name||'').trim()||'План '+fdate(today()),ex:D.ex.filter(x=>String(x.name).trim()).map(x=>({name:String(x.name).trim(),sets:parseInt(x.sets)||0,reps:String(x.reps||'').trim(),weight:num(x.weight),note:String(x.note||'').trim(),...(normUrl(x.url)?{url:normUrl(x.url)}:{}),...(x.vid?{vid:x.vid,vsize:x.vsize||0}:{})})),t:Date.now()}}
-function localParse(t){return t.split(/\n+/).map(l=>l.trim()).filter(Boolean).map(l=>{let sets='',reps='',weight='',url='';const lk=l.match(/https?:\/\/\S+/i);if(lk){url=lk[0];l=l.replace(lk[0],' ').trim()}const m=l.match(/(\d+)\s*[xх×*]\s*(\d+(?:\s*[-–]\s*\d+)?)/i);if(m){sets=+m[1];reps=m[2].replace(/\s/g,'')}const w=l.match(/(\d+(?:[.,]\d+)?)\s*кг/i);if(w)weight=num(w[1]);const name=l.replace(m?m[0]:'','').replace(w?w[0]:'','').replace(/^[\d.)\-•*\s]+/,'').replace(/[\s,;:–-]+$/,'').trim();return{name,sets,reps,weight,note:'',url}}).filter(x=>x.name)}
+function localParse(t){return t.split(/\n+/).map(l=>l.trim()).filter(Boolean).map(l=>{let sets='',reps='',weight='',url='';const lk=l.match(/https?:\/\/\S+/i);if(lk){url=lk[0];l=l.replace(lk[0],' ').trim()}let m=l.match(/(\d+)\s*[xх×*]\s*(\d+(?:\s*[-–]\s*\d+)?)/i);if(m){sets=+m[1];reps=m[2].replace(/\s/g,'')}else if((m=l.match(/\d+(?:\s*\/\s*\d+)+/))){reps=m[0].replace(/\s/g,'');sets=reps.split('/').length}else if((m=l.match(/(\d+)\s*(?:підх\S*\s*)?(?:на|по|x|х|×)?\s*макс\S*/i))){sets=+m[1];reps='макс'}const w=l.match(/(\d+(?:[.,]\d+)?)\s*кг/i);if(w)weight=num(w[1]);const name=l.replace(m?m[0]:'','').replace(w?w[0]:'','').replace(/^[\d.)\-•*\s]+/,'').replace(/[\s,;:–-]+$/,'').trim();return{name,sets,reps,weight,note:'',url}}).filter(x=>x.name)}
 function pushScan(item){if(!S.scan||S.scan.busy||S.scan.editId)S.scan={items:[]};S.scan.msg='';item.focus=1;S.scan.items.push(item);render(true)}
 function mdFrom(m){m=m||{};return{id:m.id||'',name:m.name||'',dose:m.dose||'',kind:m.kind||'daily',daysT:(m.days||[]).join(', '),wd:clone(m.wd||[]),n:m.n||'',dates:clone(m.dates||[]),dIn:'',timesT:(m.times||[]).join(', '),start:m.start||today(),end:m.end||'',note:m.note||'',off:!!m.off,t:m.t||Date.now()}}
 
@@ -507,6 +513,7 @@ const ACT={
   const id=newId();put('workouts',id,w);S.finished=true;S.active=null;S.rest=null;S.sheet={k:'done',id};saveActive();render(true);scrollTo(0,0)},
  rep:i=>shareReport(i),
  vPlay:(i,j)=>playVideo(i,j),
+ anim:i=>{if(!window.FormaAnim)return;S.sheet={k:'anim',id:i};render(true)},
  vDel:i=>{const x=S.draft&&S.draft.ex[+i];if(!x)return;delete x.vid;delete x.vsize;render(true)},
  repCopy:()=>{const t=$('#reptxt');if(t){t.focus();t.select();try{document.execCommand('copy');toast('Скопійовано')}catch(e){}}},
  discard:()=>{S.finished=true;S.active=null;S.rest=null;S.sheet=null;S.confirm='';saveActive();render(true)},

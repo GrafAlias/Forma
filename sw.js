@@ -1,5 +1,5 @@
-const V='forma-v4';
-const CORE=['./','index.html','app.js','products.js','zxing.min.js','manifest.webmanifest','icon-192.png','icon-512.png','apple-touch-icon.png'];
+const V='forma-v5';
+const CORE=['./','index.html','app.js','products.js','anim.js','zxing.min.js','manifest.webmanifest','icon-192.png','icon-512.png','apple-touch-icon.png'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(V).then(c=>c.addAll(CORE.map(u=>new Request(u,{cache:'reload'})))).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==V).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
 // Свої файли: спершу мережа (щоб оновлення приходили одразу), без інтернету — з кешу.
