@@ -106,18 +106,16 @@ function vTrain(){
  </section>
  <section><h2>Історія</h2>${S.workouts.length?S.workouts.slice(0,S.histN).map(wCard).join('')+(S.workouts.length>S.histN?'<button class=link data-a=more15>Показати ще</button>':''):'<p class=muted>Тут з’являться завершені тренування.</p>'}</section>`}
 
-function report(w){const min=Math.max(1,Math.round(((w.end||w.start)-w.start)/60000)),d=dstr(new Date(w.start));
- const L=[`Тренування ${fdate(d)} (${WD[wdOf(d)-1]}), ${ftime(w.start)}–${ftime(w.end||w.start)} · ${min} хв`,'План: '+(w.name||'без плану'),''];
- (w.ex||[]).forEach((e,i)=>{const s=e.sets||[];L.push(`${i+1}. ${e.name}: `+(s.length?s.map(fmtSet).join(', ')+` (${s.length} підх.)`:'не робив'))});
- L.push('','Тоннаж: '+Math.round(vol(w)).toLocaleString('uk-UA')+' кг');
- if(w.cardio)L.push('Кардіо: '+w.cardio);if(w.mood)L.push('Самопочуття: '+MOOD[w.mood]+' ('+w.mood+'/5)');
- const pn=(w.pains||[]).map(p=>p.part+(p.side?' ('+p.side.toLowerCase()+')':'')+(p.note?': '+p.note:'')+(p.ex?' — на «'+p.ex+'»':''));
- const extra=(w.hurt||[]).filter(h=>!(w.pains||[]).some(p=>p.part===h));
- if(pn.length||extra.length)L.push('Боліло: '+[...pn,...extra].join('; '));
- if(w.note)L.push('Нотатка: '+w.note);
+function cardioLine(w,m,n){m=String(m??'').trim();n=String(n??'').trim();if(!m&&!n)return '';return '+кардіо'+(m?' '+m+(/^[\d.,]+$/.test(m)?' хв':''):'')+(n?(m?', ':' ')+n:'')}
+function report(w,m,n){if(m===undefined){m=w.cardioMin??'';n=w.cardioNote??'';if(!m&&!n&&w.cardio)n=w.cardio}
+ const L=[];let k=0;
+ (w.ex||[]).forEach(e=>{if(!(e.sets&&e.sets.length))return;k++;const g=setGroups(e).map(seg=>seg.map(z=>z.t).join('')).join(', ');const h=histFor(e.name),mx=h.max?num(h.max.w):0;
+  L.push(`${k}. ${g}`+(mx>0?` (макс ${String(r1(mx)).replace('.',',')}кг)`:''))});
+ const c=cardioLine(w,m,n);if(c)L.push('','',c);
  return L.join('\n')}
-function shareReport(id){const w=S.workouts.find(x=>x.id===id);if(!w)return;const text=report(w);
- const copy=()=>{const ok=()=>toast('Звіт скопійовано. Встав у чат тренеру.');const manual=()=>{S.sheet={k:'rep',text};render(true)};
+function openRep(id){const w=S.workouts.find(x=>x.id===id);if(!w)return;closeFocus();let m=w.cardioMin??'',n=w.cardioNote??'';if(!m&&!n&&w.cardio)n=w.cardio;S.sheet={k:'rep',id,cm:m,cn:n};render(true)}
+function shareReport(id){const w=S.workouts.find(x=>x.id===id);if(!w)return;const sh=S.sheet&&S.sheet.k==='rep'&&S.sheet.id===id?S.sheet:null;if(sh){const m=String(sh.cm||'').trim().slice(0,20),n=String(sh.cn||'').trim().slice(0,200);if(m)w.cardioMin=m;else delete w.cardioMin;if(n)w.cardioNote=n;else delete w.cardioNote;delete w.cardio;put('workouts',w.id,w)}const text=report(w);
+ const copy=()=>{const ok=()=>toast('Звіт скопійовано. Встав у чат тренеру.');const manual=()=>{toast('Виділи текст і скопіюй')};
   try{navigator.clipboard.writeText(text).then(ok,manual)}catch(e){manual()}};
  if(navigator.share){navigator.share({text}).catch(e=>{if(!e||e.name!=='AbortError')copy()});return}
  copy()}
@@ -130,51 +128,39 @@ function setGroups(e){const pl=planReps(e),S_=e.sets||[],G=[];
   if(!kg)return [{t:g.s.map(s=>s.r).join(', '),c:short?'ac':'ink'}];
   if(all)return [{t:kg+' ',c:'ink'},{t:'+'.repeat(g.s.length),c:'ac'}];
   return [{t:kg+' ',c:'ink'},{t:'('+g.s.map(s=>s.r).join(',')+')',c:short?'ac':'mu'}]})}
-function cardPNG(w){const c=document.createElement('canvas'),x=c.getContext&&c.getContext('2d');if(!x)return null;
- const SC=3,W=380,P=20,IW=W-2*P,FF='Manrope, system-ui, -apple-system, sans-serif',F=(wt,sz)=>`${wt} ${sz}px ${FF}`;
- const INK='#f5f2ed',MU='#a39d95',BAD='#ff6b5b',AC='#F39200',COL={ink:INK,mu:MU,ac:AC};
- const wrap=(s,font,lim)=>{x.font=font;const L=[];let cur='';for(const t of String(s).split(/\s+/).filter(Boolean)){const n=cur?cur+' '+t:t;if(cur&&x.measureText(n).width>lim){L.push(cur);cur=t}else cur=n}if(cur)L.push(cur);return L};
- const min=Math.max(1,Math.round(((w.end||w.start)-w.start)/60000));
- const hF=F(800,17),sF=F(400,12.5),nF=F(800,15),pF=F(600,11),tF=F(400,12),gF=F(600,14),cF=F(400,14);
- const B=[];
- B.push({k:'t',L:wrap(fdt(w.start)+' · '+(w.name||'Без плану'),hF,IW),f:hF,c:INK,lh:22,gap:0});
- B.push({k:'t',L:wrap(min+' хв · '+Math.round(vol(w)).toLocaleString('uk-UA')+' кг загалом'+(w.mood?' · настрій: '+MOOD[w.mood]:''),sF,IW),f:sF,c:MU,lh:17,gap:1});
- let first=true;
- for(const e of (w.ex||[]).filter(e=>e.sets&&e.sets.length)){
-  const name=String(e.name||'').replace(/\s*\d+(?:\s*\/\s*\d+)+\s*$/,'').replace(/\s+\d+\s*(?:підх\S*\s*)?(?:на|по|x|х|×)\s*макс\S*\s*$/i,'').trim()||e.name;
-  const mx=Math.max(0,...e.sets.map(z=>+z.w||0)),pill=mx>0?'рекорд '+String(r1(mx)).replace('.',',')+' кг':'';
-  x.font=pF;const pw=pill?x.measureText(pill).width+14:0;
-  B.push({k:'t',L:wrap(name,nF,IW-(pill?pw+10:0)),f:nF,c:INK,lh:20,gap:first?14:11,pill,pw});first=false;
-  const notes=[mx>0&&perHand(e.name)?'*вага на руку':'',String(e.note||'').trim()].filter(Boolean);
-  if(notes.length)B.push({k:'t',L:wrap(notes.join(' · '),tF,IW),f:tF,c:MU,lh:16,gap:0});
-  // lay out groups as tokens, wrapping on ", "
+function cardPNG(w,m,n){const c=document.createElement('canvas'),x=c.getContext&&c.getContext('2d');if(!x)return null;
+ if(m===undefined){m=w.cardioMin??'';n=w.cardioNote??'';if(!m&&!n&&w.cardio)n=w.cardio}
+ const SC=3,W=380,P=18,FF='Manrope, system-ui, -apple-system, sans-serif',F=(wt,sz)=>`${wt} ${sz}px ${FF}`;
+ const INK='#f5f2ed',MU='#a39d95',AC='#F39200',COL={ink:INK,mu:MU,ac:AC};
+ const gF=F(600,15),nF=F(800,15),pF=F(600,11),dF=F(400,12),cF=F(600,15);
+ const R=[];let k=0;
+ for(const e of (w.ex||[]).filter(e=>e.sets&&e.sets.length)){k++;
+  const h=histFor(e.name),mx=Math.max(h.max?num(h.max.w):0,...e.sets.map(z=>+z.w||0));
+  const pill=mx>0?'макс '+String(r1(mx)).replace('.',',')+' кг':'';x.font=pF;const pw=pill?x.measureText(pill).width+16:0;
+  const lab=k+'.';x.font=nF;const nw=x.measureText(lab+' ').width;const lim=W-2*P-nw-(pw?pw+10:0);
   const toks=setGroups(e),lines=[[]];let lw=0;x.font=gF;const sepW=x.measureText(', ').width;
-  for(const t of toks){let tw=0;for(const s of t){x.font=s.c==='ink'?gF:gF;tw+=x.measureText(s.t).width}
-   const need=(lines[lines.length-1].length?sepW:0)+tw;if(lines[lines.length-1].length&&lw+need>IW){lines.push([]);lw=0}
-   const cur=lines[lines.length-1];if(cur.length)cur.push({t:', ',c:'mu',sep:1});cur.push(...t);lw+=(cur.length>t.length?sepW:0)+tw}
-  B.push({k:'s',lines,lh:20,gap:0})}
- if(w.cardio)B.push({k:'t',L:wrap('+ кардіо '+w.cardio,F(600,14),IW),f:F(600,14),c:INK,lh:20,gap:14,cardio:1});
- const hurt=[...new Set([...(w.hurt||[]),...(w.pains||[]).map(p=>p.part)])];
- if(hurt.length)B.push({k:'t',L:wrap('Боліло: '+hurt.join(', '),F(600,13),IW),f:F(600,13),c:BAD,lh:18,gap:12});
- if(w.note)B.push({k:'t',L:wrap(w.note,sF,IW),f:sF,c:MU,lh:17,gap:8});
- let H=P-2;for(const b of B)H+=b.gap+(b.k==='s'?b.lines.length:b.L.length)*b.lh;H+=12+14+P-4;
+  for(const t of toks){let tw=0;for(const s_ of t)tw+=x.measureText(s_.t).width;const cur0=lines[lines.length-1];
+   if(cur0.length&&lw+sepW+tw>lim){lines.push([]);lw=0}const cur=lines[lines.length-1];if(cur.length){cur.push({t:', ',c:'mu'});lw+=sepW}cur.push(...t);lw+=tw}
+  R.push({lab,nw,pill,pw,lines})}
+ const cl=cardioLine(w,m,n);
+ const LH=26;let H=P+16+6;for(const r of R)H+=r.lines.length*LH+4;if(cl)H+=14+LH;H+=P-4;
  c.width=W*SC;c.height=Math.ceil(H*SC);x.scale(SC,SC);
  const rr=(X,Y,w_,h_,r)=>{x.beginPath();x.moveTo(X+r,Y);x.lineTo(X+w_-r,Y);x.quadraticCurveTo(X+w_,Y,X+w_,Y+r);x.lineTo(X+w_,Y+h_-r);x.quadraticCurveTo(X+w_,Y+h_,X+w_-r,Y+h_);x.lineTo(X+r,Y+h_);x.quadraticCurveTo(X,Y+h_,X,Y+h_-r);x.lineTo(X,Y+r);x.quadraticCurveTo(X,Y,X+r,Y);x.closePath()};
  rr(0,0,W,H,18);x.fillStyle='#1a1a1a';x.fill();x.strokeStyle='#2e2e2e';x.lineWidth=1;x.stroke();
- x.textBaseline='alphabetic';let y=P-2;
- for(const b of B){y+=b.gap;
-  if(b.k==='s'){for(const ln of b.lines){y+=b.lh;let X=P;for(const s of ln){x.font=s.sep?cF:gF;x.fillStyle=COL[s.c];x.fillText(s.t,X,y-5);X+=x.measureText(s.t).width}}continue}
-  if(b.pill){x.font=pF;rr(W-P-b.pw,y+3,b.pw,17,8.5);x.fillStyle='#262626';x.fill();x.fillStyle=MU;x.textAlign='center';x.fillText(b.pill,W-P-b.pw/2,y+15.5);x.textAlign='left'}
-  x.font=b.f;for(const l of b.L){y+=b.lh;if(b.cardio){x.fillStyle=AC;x.fillText('+',P,y-5);x.fillStyle=INK;x.fillText(l.slice(1),P+x.measureText('+').width,y-5)}else{x.fillStyle=b.c;x.fillText(l,P,y-5)}}}
- y+=12;x.font=F(400,11.5);x.fillStyle=MU;x.fillText(ftime(w.start)+'–'+ftime(w.end||w.start),P,y+12);
- x.font=F(800,11.5);x.fillStyle=AC;x.textAlign='right';x.fillText('Форма',W-P,y+12);x.textAlign='left';
+ x.textBaseline='alphabetic';let y=P+12;
+ x.font=dF;x.fillStyle=MU;x.fillText(fdt(w.start),P,y);x.font=F(800,12);x.fillStyle=AC;x.textAlign='right';x.fillText('Форма',W-P,y);x.textAlign='left';y+=10;
+ for(const r of R){let first=true;for(const ln of r.lines){y+=LH;if(first){x.font=nF;x.fillStyle=AC;x.fillText(r.lab,P,y-7);
+    if(r.pill){x.font=pF;x.strokeStyle='#555';x.lineWidth=1;rr(W-P-r.pw+.5,y-22.5,r.pw-1,19,9.5);x.fillStyle='#232323';x.fill();x.stroke();x.fillStyle=MU;x.textAlign='center';x.fillText(r.pill,W-P-r.pw/2,y-9);x.textAlign='left'}}
+   let X=P+r.nw;for(const s_ of ln){x.font=gF;x.fillStyle=COL[s_.c];x.fillText(s_.t,X,y-7);X+=x.measureText(s_.t).width}first=false}y+=4}
+ if(cl){y+=14+LH;x.font=cF;x.fillStyle=AC;x.fillText('+',P,y-7);x.fillStyle=INK;x.fillText(cl.slice(1),P+x.measureText('+').width,y-7)}
  try{return c.toDataURL('image/png')}catch(e){return null}}
 function dataBlob(u){const s=atob(u.split(',')[1]),a=new Uint8Array(s.length);for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i);return new Blob([a],{type:'image/png'})}
 function closeFocus(){const f=$('#focus');if(f)f.remove()}
 function openFocus(id,url){const w=S.workouts.find(x=>x.id===id);if(!w)return;url=url||cardPNG(w);if(!url){shareReport(id);return}closeFocus();
  const f=document.createElement('div');f.id='focus';f.className='focus';f.innerHTML=`<img src="${url}" alt="Тренування ${esc(fdt(w.start))}"><div class=frow><button class=btn data-a=repImg data-i="${esc(id)}">Надіслати тренеру</button><button class=ghost data-a=rep data-i="${esc(id)}">Текстом</button></div><p class=fhint>Утримуй картинку, щоб зберегти. Торкнись поза нею, щоб закрити.</p>`;
  document.body.appendChild(f);try{navigator.vibrate&&navigator.vibrate(12)}catch(e){}}
-function shareImg(id){const w=S.workouts.find(x=>x.id===id);if(!w)return;const url=cardPNG(w);if(!url){shareReport(id);return}
+function saveRepCardio(id){const sh=S.sheet&&S.sheet.k==='rep'&&S.sheet.id===id?S.sheet:null,w=S.workouts.find(x=>x.id===id);if(!sh||!w)return;const m=String(sh.cm||'').trim().slice(0,20),n=String(sh.cn||'').trim().slice(0,200);if(m)w.cardioMin=m;else delete w.cardioMin;if(n)w.cardioNote=n;else delete w.cardioNote;delete w.cardio;put('workouts',w.id,w)}
+function shareImg(id){const w=S.workouts.find(x=>x.id===id);if(!w)return;saveRepCardio(id);const url=cardPNG(w);if(!url){shareReport(id);return}
  let file=null;try{file=new File([dataBlob(url)],'trenuvannia-'+dstr(new Date(w.start))+'.png',{type:'image/png'})}catch(e){}
  const can=file&&navigator.share&&(!navigator.canShare||navigator.canShare({files:[file]}));
  const fallback=()=>{if($('#focus'))toast('Утримуй картинку, далі «Поділитися» або «Зберегти»');else openFocus(id,url)};
@@ -182,7 +168,7 @@ function shareImg(id){const w=S.workouts.find(x=>x.id===id);if(!w)return;const u
  navigator.share({files:[file]}).then(closeFocus,e=>{if(!e||e.name!=='AbortError')fallback()})}
 let lp=null;
 function lpStart(e){const card=e.target.closest&&e.target.closest('.wc[data-w]');if(!card||e.target.closest('button:not(.wh),a,input'))return;
- lp={id:card.dataset.w,x:e.clientX,y:e.clientY,fired:false,t:setTimeout(()=>{if(!lp)return;lp.fired=true;card.classList.add('press');setTimeout(()=>card.classList.remove('press'),250);openFocus(lp.id)},450)}}
+ lp={id:card.dataset.w,x:e.clientX,y:e.clientY,fired:false,t:setTimeout(()=>{if(!lp)return;lp.fired=true;card.classList.add('press');setTimeout(()=>card.classList.remove('press'),250);openRep(lp.id)},450)}}
 function lpEnd(){if(lp&&!lp.fired){clearTimeout(lp.t);lp=null}}
 document.addEventListener('pointerdown',lpStart);
 document.addEventListener('pointermove',e=>{if(lp&&!lp.fired&&Math.hypot(e.clientX-lp.x,e.clientY-lp.y)>10){clearTimeout(lp.t);lp=null}});
@@ -468,12 +454,13 @@ function vSheet(){const sh=S.sheet,A=S.active;
  if(sh.k==='cardio')return `<h2>Кардіо</h2><p class=muted>Буде в звіті тренеру під вправами.</p><label>Що і скільки<input data-b=sheet.v value="${esc(sh.v)}" placeholder="Напр. доріжка 15 хв"></label><div class=row><button class="btn big" data-a=cardioSave>Зберегти</button></div><div class=row><button class=ghost data-a=close>Скасувати</button>${sh.had?'<button class=link data-a=cardioDel>Прибрати кардіо</button>':''}</div>`;
  if(sh.k==='vid')return `<h2>${esc(sh.name||'Відео')}</h2><video class=vplay src="${esc(sh.src)}" controls playsinline autoplay loop></video><div class=row><button class=ghost data-a=close>Закрити</button></div>`;
  if(sh.k==='done'){const w=S.workouts.find(x=>x.id===sh.id);return `<h2>Тренування збережено</h2>${w?`<p class=muted>${esc(w.name||'Без плану')} · ${Math.round(vol(w))} кг загалом</p>`:''}
- <div class=row><button class="btn big" data-a=repImg data-i="${esc(sh.id)}">Надіслати звіт тренеру</button></div>
- <p class=muted>Звіт піде картинкою. Відкриється меню «Поділитися»: обери Telegram, Viber чи інший месенджер і чат тренера.</p>
- <div class=row><button class=link data-a=rep data-i="${esc(sh.id)}">Надіслати текстом</button></div>
+ <div class=row><button class="btn big" data-a=rep data-i="${esc(sh.id)}">Звіт тренеру</button></div>
  <div class=row><button class=ghost data-a=close>Закрити</button></div>`}
- if(sh.k==='rep')return `<h2>Звіт</h2><p class=muted>Виділи текст і скопіюй, потім встав у чат тренеру.</p><textarea id=reptxt rows=12 readonly>${esc(sh.text)}</textarea>
- <div class=row><button class=btn data-a=repCopy>Скопіювати</button><button class=ghost data-a=close>Закрити</button></div>`;
+ if(sh.k==='rep'){const w=S.workouts.find(x=>x.id===sh.id);if(!w)return '';return `<h2>Звіт тренеру</h2><img id=repimg class=repimg src="${cardPNG(w,sh.cm,sh.cn)||''}" alt="Звіт"><textarea id=reptxt rows=8 readonly hidden>${esc(report(w,sh.cm,sh.cn))}</textarea>
+ <div class=g2><label>+ Кардіо, хв<input inputmode=decimal data-b=sheet.cm value="${esc(sh.cm)}" placeholder="90"></label><label>Примітка<input data-b=sheet.cn value="${esc(sh.cn)}" placeholder="доріжка, вело…"></label></div>
+ <p class=muted>Порожні поля — рядка з кардіо в звіті не буде.</p>
+ <div class=row><button class="btn big" data-a=repSend data-i="${esc(sh.id)}">Надіслати тренеру</button></div>
+ <div class=row><button class=ghost data-a=repTxt data-i="${esc(sh.id)}">Текстом</button><button class=ghost data-a=close>Закрити</button></div>`}
  if(sh.k==='bc')return `<h2>Штрих-код</h2>
  <div class=cam><video id=bcv playsinline muted autoplay></video></div>
  <p class=muted id=bcs>${esc(sh.msg||'Наведи камеру на штрих-код. Перший раз iPhone спитає дозвіл на камеру.')}</p>
@@ -610,16 +597,16 @@ const ACT={
  noHurt:()=>{S.sheet.none=!S.sheet.none;if(S.sheet.none)S.sheet.hurt=[];render(true)},
  finSave:()=>{const A=S.active,sh=S.sheet;const w={start:A.start,end:Date.now(),date:dstr(new Date(A.start)),name:A.name||'',ex:A.ex.map(x=>({name:x.name,sets:x.sets.map(s=>({w:num(s.w),r:num(s.r)})),...(x.reps?{plan:String(x.reps)}:{}),...(String(x.note||'').trim()?{note:String(x.note).trim()}:{})})),pains:A.pains,mood:sh.mood||0,hurt:sh.hurt,note:sh.note.trim()};
   const id=newId();put('workouts',id,w);S.stale=false;S.finished=true;S.active=null;S.rest=null;S.sheet={k:'done',id};saveActive();render(true);scrollTo(0,0)},
- rep:i=>{closeFocus();shareReport(i)},
- repImg:i=>shareImg(i),
- look:i=>openFocus(i),
+ rep:i=>openRep(i),repSend:i=>shareImg(i),repTxt:i=>shareReport(i),
+ repImg:i=>openRep(i),
+ look:i=>openRep(i),
  cardio:i=>{const w=S.workouts.find(x=>x.id===i);if(!w)return;closeFocus();S.sheet={k:'cardio',id:i,v:w.cardio||'',had:!!w.cardio};render(true)},
  cardioSave:()=>{const sh=S.sheet,w=S.workouts.find(x=>x.id===sh.id);if(!w)return;const v=String(sh.v||'').trim().slice(0,120);if(v)w.cardio=v;else delete w.cardio;put('workouts',w.id,w);S.sheet=null;toast(v?'Кардіо додано':'Кардіо прибрано');render(true)},
  cardioDel:()=>{const sh=S.sheet,w=S.workouts.find(x=>x.id===sh.id);if(!w)return;delete w.cardio;put('workouts',w.id,w);S.sheet=null;toast('Кардіо прибрано');render(true)},
  vPlay:(i,j)=>playVideo(i,j),
  anim:i=>{if(!window.FormaAnim)return;S.sheet={k:'anim',id:i};render(true)},
  vDel:i=>{const x=S.draft&&S.draft.ex[+i];if(!x)return;delete x.vid;delete x.vsize;render(true)},
- repCopy:()=>{const t=$('#reptxt');if(t){t.focus();t.select();try{document.execCommand('copy');toast('Скопійовано')}catch(e){}}},
+ repCopy:()=>{const sh=S.sheet;if(sh&&sh.id){const w=S.workouts.find(x=>x.id===sh.id);if(w){const m=String(sh.cm||'').trim(),n=String(sh.cn||'').trim();if(m)w.cardioMin=m;else delete w.cardioMin;if(n)w.cardioNote=n;else delete w.cardioNote;delete w.cardio;put('workouts',w.id,w)}}const t=$('#reptxt');if(t){t.focus();t.select();try{document.execCommand('copy');toast('Скопійовано')}catch(e){}}},
  discard:()=>{S.stale=false;S.finished=true;S.active=null;S.rest=null;S.sheet=null;S.confirm='';saveActive();render(true)},
  day:i=>{const n=addDays(S.day,+i);if(n<=today())S.day=n;S.scan=null;render(true)},
  meal:i=>{S.meal=i;render(true)},
@@ -673,7 +660,7 @@ const ACT={
 function setPath(p,v){const k=p.split('.');let o=S;for(let n=0;n<k.length-1;n++){o=o==null?null:o[k[n]];if(o==null)return}o[k[k.length-1]]=v}
 document.addEventListener('click',e=>{const sh=$('#sheet');if(e.target===sh){ACT.close();return}
  const b=e.target.closest('[data-a]');if(!b||b.disabled)return;unlockAudio();const f=ACT[b.dataset.a];if(f){e.preventDefault();f(b.dataset.i,b.dataset.j,b)}});
-document.addEventListener('input',e=>{const el=e.target;if(el.dataset&&el.dataset.b){setPath(el.dataset.b,el.value);if(S.active&&(el.dataset.b==='iw'||el.dataset.b==='ir'))saveActive();if(el.dataset.b==='fq'){const l=$('#pl');if(l)l.innerHTML=prodChips()}if(/^draft\.ex\.\d+\.(name|sets|reps)$/.test(el.dataset.b)){clearTimeout(S._et);S._et=setTimeout(refreshErrs,350)}
+document.addEventListener('input',e=>{const el=e.target;if(el.dataset&&el.dataset.b){setPath(el.dataset.b,el.value);if(S.active&&(el.dataset.b==='iw'||el.dataset.b==='ir'))saveActive();if(/^sheet\.c[mn]$/.test(el.dataset.b)&&S.sheet&&S.sheet.k==='rep'){const w=S.workouts.find(x=>x.id===S.sheet.id),t=$('#reptxt'),im=$('#repimg');if(w&&t)t.value=report(w,S.sheet.cm,S.sheet.cn);if(w&&im){clearTimeout(S._ri);S._ri=setTimeout(()=>{const u=cardPNG(w,S.sheet.cm,S.sheet.cn);if(u)im.src=u},250)}}if(el.dataset.b==='fq'){const l=$('#pl');if(l)l.innerHTML=prodChips()}if(/^draft\.ex\.\d+\.(name|sets|reps)$/.test(el.dataset.b)){clearTimeout(S._et);S._et=setTimeout(refreshErrs,350)}
   const m=el.dataset.b.match(/^scan\.items\.(\d+)\.name$/);if(m){const box=$('#ac'+m[1]);if(box){const L=foodFind(el.value,6);S.acRes[m[1]]=L;box.innerHTML=L.map((x,j)=>resBtn(x,'acPick',m[1],j)).join('')}}}});
 document.addEventListener('change',e=>{const el=e.target;const ff=el.dataset&&el.dataset.f;if(ff==='imp'){importData(el.files&&el.files[0]);el.value=''}else if(ff==='photo'){photo(el.files&&el.files[0]);el.value=''}else if(ff==='bcph'){bcPhoto(el.files&&el.files[0]);el.value=''}else if(ff==='vid'){addVideo(el.dataset.i,el.files&&el.files[0]);el.value=''}else if(el.tagName==='SELECT'&&el.dataset.b){setPath(el.dataset.b,el.value);render(true)}});
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset){const b=e.target.dataset.b;if(b==='newEx'){e.preventDefault();ACT.addEx()}else if(b==='ft'){e.preventDefault();ftGo()}else if(b==='sheet.code'){e.preventDefault();ACT.bcGo()}}});
