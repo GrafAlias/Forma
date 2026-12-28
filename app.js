@@ -25,8 +25,8 @@ const MEALS=[['breakfast','Сніданок'],['lunch','Обід'],['dinner','В
 const KINDS=[['daily','Щодня'],['month','Числа місяця'],['week','Дні тижня'],['every','Кожні N днів'],['dates','Окремі дати']];
 const DEF={restSet:60,restEx:120,sets:4,goals:{kcal:2500,p:200,f:85,c:240}};
 const merge=v=>({...DEF,...(v||{}),goals:{...DEF.goals,...((v&&v.goals)||{})}});
-const COLS=['plans','workouts','food','meds','medlog'];
-const SORT={plans:(a,b)=>(b.t||0)-(a.t||0),workouts:(a,b)=>(b.start||0)-(a.start||0),food:(a,b)=>(b.t||0)-(a.t||0),meds:(a,b)=>(a.t||0)-(b.t||0),medlog:(a,b)=>(b.t||0)-(a.t||0)};
+const COLS=['plans','workouts','food','meds','medlog','menus'];
+const SORT={plans:(a,b)=>(b.t||0)-(a.t||0),workouts:(a,b)=>(b.start||0)-(a.start||0),food:(a,b)=>(b.t||0)-(a.t||0),meds:(a,b)=>(a.t||0)-(b.t||0),medlog:(a,b)=>(b.t||0)-(a.t||0),menus:(a,b)=>(a.o||0)-(b.o||0)};
 
 const LS={get(k,d){try{const v=localStorage.getItem('forma:'+k);return v?JSON.parse(v):d}catch(e){return d}},
  set(k,v){try{v==null?localStorage.removeItem('forma:'+k):localStorage.setItem('forma:'+k,JSON.stringify(v));return true}catch(e){toast('Пам’ять телефону переповнена. Зроби копію даних.');return false}}};
@@ -39,6 +39,10 @@ if(S.active){const u=LS.get('activeUi',null);if(u&&u.cur===S.active.cur){if(u.re
  if(Date.now()-lastAct(S.active)>12*3600e3)S.stale=true;S.tab='train'}
 try{if(!localStorage.getItem('forma:tpl1')){const r='16/12/10/10',p={name:'Груди, плечі, спина',ex:[['Розводка гантель',r],['Віджимання','макс'],['Жим штанги лежачи',r],['Жим штанги стоячи',r],['Махи в сторону гантель',r],['Махи перед собою штанги',r],['Тяга штанги в нахилі',r],['Тяга гантель в нахилі по одній руці',r]].map(([name,reps])=>({name,sets:4,reps,weight:'',note:''})),t:Date.now()};
  if(!S.plans.some(x=>x.name===p.name))put('plans',newId(),p);localStorage.setItem('forma:tpl1','1')}}catch(e){}
+try{if(!localStorage.getItem('forma:menus1')){const it=(name,g,kcal,f,c,p)=>{const k=100/g;return{name,g,kcal:r1(kcal*k),p:r1(p*k),f:r1(f*k),c:r1(c*k)}};
+ const egg=it('Яйце (3 великі)',150,220,14.91,1.16,18.87),kasha80=it('Каша гречана',80,104,1.93,19.87,3.63),kasha=it('Каша гречана',100,130,2.41,24.84,4.54),veg=it('Метро овочі заморожені',100,36,0,5,1.7);
+ [['','breakfast',[egg,kasha80,veg]],['','lunch',[it('Куряче філе',400,440,4.96,0,92.36),kasha,veg]],['','dinner',[kasha,it('Куряче філе',200,220,2.48,0,46.18),veg]],['','snack',[it('Творог 9%',150,235,13.5,4.48,24.01)]]].forEach(([name,meal,items],i)=>put('menus',newId(),{name,meal,items,o:i+1,t:Date.now()}));
+ localStorage.setItem('forma:menus1','1')}}catch(e){}
 let dirty=0,ac=null,tt=null;
 
 function toast(m){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>{t.hidden=true},2800)}
@@ -368,7 +372,7 @@ function products(){const seen=new Set(),out=[];for(const f of S.food){const k=k
 function prodChips(){const q=nrm(S.fq);
  if(q.length<2){const all=products().slice(0,16);return all.length?`<div class=chips>${all.map(f=>`<button class=chip data-a=recent data-i="${esc(f.id)}">${esc(f.name)}</button>`).join('')}</div>`:''}
  S.res=foodFind(S.fq,15);return S.res.length?S.res.map((x,j)=>resBtn(x,'pick',j)).join(''):'<p class=muted>Не знайшов. Натисни «+ Новий продукт» і впиши вручну.</p>'}
-function mealGroups(items){const known=MEALS.map(m=>m[0]);return [...MEALS,['','Інше']].map(([k,l])=>{const it=items.filter(x=>k?x.meal===k:!known.includes(x.meal));if(!it.length)return '';const T=tot(it);return `<h3>${l} <span class=muted>· ${Math.round(T.kcal)} ккал</span></h3>`+it.map(fRow).join('')}).join('')}
+function mealGroups(items){const known=MEALS.map(m=>m[0]);return [...MEALS,['','Інше']].map(([k,l])=>{const it=items.filter(x=>k?x.meal===k:!known.includes(x.meal));if(!it.length)return '';const T=tot(it);return `<h3>${l} <span class=muted>· ${Math.round(T.kcal)} ккал</span> <button class=link data-a=mFrom data-i="${k}">Зберегти як меню</button></h3>`+it.map(fRow).join('')}).join('')}
 function vFood(){
  const items=S.food.filter(f=>f.date===S.day),T=tot(items),G=S.settings.goals,isT=S.day===today();
  const bar=(l,v,g)=>`<div class=mb><span>${l}</span><div class=bt><i style="width:${Math.min(100,g?v/g*100:0)}%"></i></div><span>${Math.round(v)} / ${g} г</span></div>`;
@@ -384,10 +388,21 @@ function vFood(){
  <div class=row><button class=btn data-a=bc>Штрих-код</button>${gk?`<label class="btn file">Фото їжі<input type=file accept="image/*" capture=environment data-f=photo></label>`:''}</div>
  ${gk?`<div class=row><label class="ghost file">Фото з галереї<input type=file accept="image/*" data-f=photo></label></div><div class=row><input data-b=ft placeholder="Або напиши: 150 г сиру 5%, пів авокадо" value="${esc(S.ft)}" aria-label="Що з’їв"><button class=ghost data-a=ftGo>Розпізнати</button></div>`:`<p class=muted><button class=link data-a=settings style="padding:0;text-align:left">Щоб розпізнавати фото тарілки й етикетки, встав ключ Gemini в Налаштуваннях →</button></p>`}
  ${vScan()}
+ ${vMenus()}
  <div class=row><button class=ghost data-a=manual>+ Новий продукт</button>${items.length||!isT?'':`<button class=ghost data-a=copyY>Як учора</button>`}</div>
  </section>
  <section><h2>${isT?'З’їдено сьогодні':'З’їдено '+esc(fdate(S.day))}</h2>${items.length?mealGroups(items):'<p class=muted>Поки нічого.</p>'}</section>`}
 
+function mLabel(k){return (MEALS.find(m=>m[0]===k)||['','Інше'])[1]}
+function mName(m){return m.name||(m.items||[]).map(x=>x.name).join(', ')||'Без назви'}
+function vMenus(){return `<div class=menus><h3>Мої меню</h3>${MEALS.map(([k,l])=>{const n=S.menus.filter(m=>m.meal===k).length;return `<button class=mrow data-a=mOpen data-i=${k}><b>${l}</b><span class=muted>${n?n+' '+(n===1?'варіант':n<5?'варіанти':'варіантів'):'нема варіантів'}</span><span class=chev>›</span></button>`}).join('')}</div>`}
+function vMenuList(sh){const M=S.menus.filter(m=>m.meal===sh.meal);return `<h2>${esc(mLabel(sh.meal))}</h2><p class=muted>Обери, що з'їв. Додам у ${esc(fdate(S.day))===esc(fdate(today()))?'сьогодні':esc(fdate(S.day))}.</p>
+ ${M.map(m=>{const T=tot(m.items||[]);return `<div class=mr><button class=mi data-a=mEdit data-i="${esc(m.id)}"><b>${esc(mName(m))}</b><span class=muted>${m.items.map(x=>esc(x.name)+' '+r1(num(x.g))+' г').join(' · ')}</span><span class=muted>${Math.round(T.kcal)} ккал · Б ${r1(T.p)} · Ж ${r1(T.f)} · В ${r1(T.c)}</span></button><button class=btn data-a=mAdd data-i="${esc(m.id)}">Додати</button></div>`}).join('')||'<p class=muted>Поки нема варіантів.</p>'}
+ <div class=row><button class=ghost data-a=mNew>+ Новий варіант</button></div><p class=muted>Натисни на варіант, щоб змінити склад і грами.</p>
+ <div class=row><button class=ghost data-a=close>Закрити</button></div>`}
+function mSave(){const sh=S.sheet;const items=sh.items.filter(x=>String(x.name).trim()&&num(x.g)>0).map(x=>({name:String(x.name).trim(),g:r1(num(x.g)),kcal:r1(num(x.kcal)),p:r1(num(x.p)),f:r1(num(x.f)),c:r1(num(x.c))}));
+ if(!items.length){toast('Додай хоча б один продукт з грамами');return}const old=sh.id&&S.menus.find(m=>m.id===sh.id);
+ put('menus',sh.id||newId(),{name:String(sh.name||'').trim(),meal:sh.meal,items,o:old?old.o:(Math.max(0,...S.menus.map(m=>m.o||0))+1),t:Date.now()});S.sheet={k:'menus',meal:sh.meal};toast('Збережено');render(true)}
 function fRow(x){const k=num(x.g)/100;return `<div class=fr><button data-a=fEdit data-i="${esc(x.id)}"><b>${esc(x.name)}</b><span class=muted>${esc(x.g)} г · ${Math.round(num(x.kcal)*k)} ккал · Б ${r1(num(x.p)*k)} · Ж ${r1(num(x.f)*k)} · В ${r1(num(x.c)*k)}</span></button>${confirmBtn('fDel',x.id,'✕')}</div>`}
 
 function vScan(){const sc=S.scan;if(!sc)return '';
@@ -440,6 +455,16 @@ function vMedEdit(){const M=S.md;
 
 /* ---------- views: settings ---------- */
 function vSheet(){const sh=S.sheet,A=S.active;
+ if(sh.k==='menus')return vMenuList(sh);
+ if(sh.k==='menu'){const T=tot(sh.items);return `<h2>${sh.id?'Змінити варіант':'Новий варіант'}</h2><label>Назва (необов'язково)<input data-b=sheet.name value="${esc(sh.name)}" placeholder="Напр. Творог з ягодами"></label>
+ <p class=muted>Додавати в прийом:</p><div class=chips>${MEALS.map(([k,l])=>`<button class="chip ${sh.meal===k?'on':''}" data-a=mMeal data-i=${k}>${l}</button>`).join('')}</div>
+ ${sh.items.map((x,i)=>{const k=num(x.g)/100;return `<div class=si><div class=sih><input data-b="sheet.items.${i}.name" value="${esc(x.name)}" placeholder="Продукт" aria-label="Продукт"><button class=link data-a=mDel data-i=${i} aria-label="Прибрати">✕</button></div>
+ <label class=gr>Грами<input inputmode=decimal data-b="sheet.items.${i}.g" value="${esc(x.g)}"></label>
+ <div class=g4>${['kcal','p','f','c'].map(q=>`<label>${LBL[q]}<input inputmode=decimal data-b="sheet.items.${i}.${q}" value="${esc(x[q])}"></label>`).join('')}</div><p class=muted>на 100 г · разом ${Math.round(num(x.kcal)*k)} ккал</p></div>`}).join('')}
+ <div class=row><button class=ghost data-a=mItem>+ Продукт</button></div>
+ <p><b>${Math.round(T.kcal)} ккал</b> <span class=muted>· Б ${r1(T.p)} · Ж ${r1(T.f)} · В ${r1(T.c)}</span></p>
+ <div class=row><button class="btn big" data-a=mSave>Зберегти</button></div>
+ <div class=row><button class=ghost data-a=mBack>Назад</button>${sh.id?confirmBtn('mRm',sh.id,'Видалити'):''}</div>`}
  if(sh.k==='pain'){const cur=A&&A.ex[A.cur];return `<h2>Що болить?</h2>${cur?`<p class=muted>Запишу до вправи «${esc(cur.name)}».</p>`:''}
  <div class=chips>${PARTS.map(p=>`<button class="chip ${sh.part===p?'on':''}" data-a=pPart data-i="${p}">${p}</button>`).join('')}</div>
  <div class=chips>${['Ліве','Праве','Обидва'].map(p=>`<button class="chip ${sh.side===p?'on':''}" data-a=pSide data-i="${p}">${p}</button>`).join('')}</div>
@@ -621,6 +646,17 @@ const ACT={
   for(const x of ok){const old=sc.editId&&S.food.find(f=>f.id===sc.editId);put('food',sc.editId||newId(),{date:old?old.date:S.day,name:String(x.name).trim(),g:r1(num(x.g)),kcal:r1(num(x.kcal)),p:r1(num(x.p)),f:r1(num(x.f)),c:r1(num(x.c)),src:old?old.src||'manual':(x.src||'manual'),t:old?old.t:Date.now(),meal:S.meal,...((x.bc||(old&&old.bc))?{bc:String(x.bc||old.bc)}:{})})}
   S.scan=left.length&&!sc.editId?{items:left,msg:'Для цих продуктів ще не вказані назва або грами.'}:null;toast(sc.editId?'Збережено':'Додано');render(true)},
  fEdit:i=>{const f=S.food.find(x=>x.id===i);if(!f)return;if(MEALS.some(m=>m[0]===f.meal))S.meal=f.meal;S.scan={editId:f.id,items:[{name:f.name,kcal:f.kcal,p:f.p,f:f.f,c:f.c,g:f.g,bc:f.bc||''}]};render(true);const c=$('.card');if(c)c.scrollIntoView({block:'start'})},
+ mAdd:i=>{const m=S.menus.find(x=>x.id===i);if(!m)return;const t0=Date.now();m.items.forEach((x,j)=>put('food',newId(),{date:S.day,name:x.name,g:x.g,kcal:x.kcal,p:x.p,f:x.f,c:x.c,src:'menu',meal:m.meal,t:t0+j}));S.sheet=null;toast(`Додав у ${mLabel(m.meal).toLowerCase()}`);render(true)},
+ mEdit:i=>{const m=S.menus.find(x=>x.id===i);if(!m)return;S.sheet={k:'menu',id:m.id,name:m.name,meal:m.meal,items:clone(m.items)};render(true)},
+ mOpen:k=>{S.sheet={k:'menus',meal:k};render(true)},
+ mBack:()=>{S.sheet={k:'menus',meal:S.sheet.meal};render(true)},
+ mNew:()=>{S.sheet={k:'menu',id:'',name:'',meal:(S.sheet&&S.sheet.meal)||S.meal,items:[{name:'',g:'',kcal:'',p:'',f:'',c:''}]};render(true)},
+ mFrom:k=>{const known=MEALS.map(m=>m[0]);const it=S.food.filter(f=>f.date===S.day&&(k?f.meal===k:!known.includes(f.meal)));if(!it.length)return;S.sheet={k:'menu',id:'',name:'',meal:k||S.meal,items:it.map(f=>({name:f.name,g:f.g,kcal:f.kcal,p:f.p,f:f.f,c:f.c}))};render(true)},
+ mMeal:k=>{S.sheet.meal=k;render(true)},
+ mItem:()=>{S.sheet.items.push({name:'',g:'',kcal:'',p:'',f:'',c:''});render(true)},
+ mDel:i=>{S.sheet.items.splice(+i,1);render(true)},
+ mSave:()=>mSave(),
+ mRm:i=>{S.confirm='';const mm=S.sheet.meal;del('menus',i);S.sheet={k:'menus',meal:mm};toast('Видалено');render(true)},
  fDel:i=>{S.confirm='';del('food',i);render(true)},
  take:k=>{const [id,d,tm]=k.split('|');const m=S.meds.find(x=>x.id===id);if(!m||logOf(k))return;put('medlog',newId(),{k,medId:id,name:m.name,dose:m.dose||'',d,tm,t:Date.now()});toast('Записав: '+m.name+' о '+ftime(Date.now()));render(true)},
  unTake:i=>{S.confirm='';del('medlog',i);render(true)},
