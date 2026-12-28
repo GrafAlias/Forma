@@ -167,7 +167,7 @@ function shareImg(id){const w=S.workouts.find(x=>x.id===id);if(!w)return;saveRep
  if(!can){fallback();return}
  navigator.share({files:[file]}).then(closeFocus,e=>{if(!e||e.name!=='AbortError')fallback()})}
 let lp=null;
-function lpStart(e){const card=e.target.closest&&e.target.closest('.wc[data-w]');if(!card||e.target.closest('button:not(.wh),a,input'))return;
+function lpStart(e){if(lp&&lp.fired)lp=null;const card=e.target.closest&&e.target.closest('.wc[data-w]');if(!card||e.target.closest('button:not(.wh),a,input'))return;
  lp={id:card.dataset.w,x:e.clientX,y:e.clientY,fired:false,t:setTimeout(()=>{if(!lp)return;lp.fired=true;card.classList.add('press');setTimeout(()=>card.classList.remove('press'),250);openRep(lp.id)},450)}}
 function lpEnd(){if(lp&&!lp.fired){clearTimeout(lp.t);lp=null}}
 document.addEventListener('pointerdown',lpStart);
